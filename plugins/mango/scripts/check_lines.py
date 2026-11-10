@@ -12,6 +12,8 @@ count comes from a parse this script performed.
     evidence : <n> empirical-output record(s) | <m> on the tree under review | <x> from ANOTHER tree
                | <u> provenance-unknown | <p> pre-change on the base   (only with --tree)
     restated : <d> carried-forward restatement(s), each re-checked for contradiction
+    own lines: <tokens> — clean | NOT CLEAN | other lines: <b> gate(s) BROKEN | <f> FAIL
+               (only at --phase brief|spec|spec-review; the exit status still counts every line)
 
 Four checks, in order of value:
 
@@ -1188,6 +1190,17 @@ def check_doc(text, phase=None, tier=None, track=None, epic=False, path="<doc>",
         f"TIER: {tier or 'unstated'} | TRACK: {track or 'unstated'}{size_field}"
         + (f" | protocol: {protocol}" if protocol else ""),
     ]
+    if phase in SPEC_PHASES:
+        # A spec-track doc can carry another spec phase's lines (a reviewed spec has SPEC and SPEC
+        # REVIEW). The exit status still counts every line; this field says whether THIS phase's own
+        # lines are clean, so a skill never reads another line's broken gate as its own verdict.
+        own = required or []
+        own_bad = [t for t in own if verdicts.get(t) != PASS
+                   or any(m.startswith(f"{t} (line ") for m in gate_broken)]
+        other_broken = sum(1 for m in gate_broken if not any(m.startswith(f"{t} (line ") for t in own))
+        other_fail = sum(1 for t, v in verdicts.items() if v == FAIL and t not in own)
+        lines.append(f"  own lines: {', '.join(own)} — {'NOT CLEAN' if own_bad else 'clean'} | "
+                     f"other lines: {other_broken} gate(s) BROKEN | {other_fail} FAIL")
     if evidence_line:
         lines.insert(4, evidence_line)      # between `gates` and `restated`, as the docstring shows
     lines.extend(details)

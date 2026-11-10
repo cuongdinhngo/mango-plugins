@@ -42,7 +42,9 @@ lifecycle phase** and closes no gate. `.harness.json` is **not required**; witho
    `## Review record` section: one row per finding (id, lens, severity, outcome, reason) and **one**
    `SPEC REVIEW:` line, replaced each round. Then run
    `python3 <mango>/scripts/check_lines.py check <document> --phase spec-review`; its **exit status** is
-   the verdict (0 clean round, 2 not clean or off-grammar, 3 not checkable). Cannot run → say so; never
+   the verdict (0 clean round, 2 not clean or off-grammar, 3 not checkable), except: exit 2 with
+   `own lines: SPEC REVIEW — clean` → the round is clean and another line in the document is not; name
+   that line and its broken gate (for a mango spec: the spec is not ready). Cannot run → say so; never
    read it as clean. No → print the record only.
 9. **Next round** only when the user confirms. Stop when converged, at `max_rounds`, or on churn. Stopped
    without convergence → list open findings by severity and ask one question: accept, run another round,

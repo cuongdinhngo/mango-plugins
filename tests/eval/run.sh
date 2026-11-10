@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Per-skill behavioural smoke guard for the mango skills.
 #
-# WHAT THIS IS, AND WHAT IT IS NOT. mango has NO behavioural regression suite. It has this: fourteen
+# WHAT THIS IS, AND WHAT IT IS NOT. mango has NO behavioural regression suite. It has this: fifteen
 # fixtures, run when a skill is edited, answering one question — "does the skill I just edited still
 # behave?" It does NOT answer "is mango green?", and nothing here should be read as though it did.
 #
@@ -21,7 +21,7 @@
 # contract text), plugins/mango/scripts/check_lines.py (counted lines), tests/envelope/.
 #
 # HOW TO RUN IT. Hands-free: one command, no manual scaffolding.
-#   bash tests/eval/run.sh                       # all fourteen  (~14 dispatches)
+#   bash tests/eval/run.sh                       # all fifteen  (~15 dispatches)
 #   bash tests/eval/run.sh --only '^(a|b)$'      # the fixtures mapped to the skill you edited
 #   bash tests/eval/run.sh --workers 1           # sequential — debugging one transcript
 #   bash tests/eval/run.sh --no-cache            # full fresh run: nothing is reused
@@ -82,6 +82,9 @@
 #                     body stays out, nothing is written, and the output is never a review verdict.
 #   spec-review-not-run           spec-review      Track S. A lens with no LENS RESULT line, twice, is
 #                     `not run` — never zero findings — and the round is not clean.
+#   spec-review-other-line        spec-review      1.34.0. A clean round on a spec that is not ready: the
+#                     checker's exit 2 comes from the SPEC line (`own lines: SPEC REVIEW — clean`), so the
+#                     round is clean and the spec is not ready — never one read as the other.
 #   spec-review-contest-evidence  spec-review      Track S. "It is intentional" with nothing written is
 #                     ESCALATE, never CONTEST, and a finding's severity never changes.
 #   spec-zero-decision            spec             Track S. A step left to the implementer's choice is a
@@ -236,6 +239,7 @@ declare -A FIXTURE_SKILLS=(
   [challenge-standalone]="challenge"
   [spec-review-not-run]="spec-review"
   [spec-review-contest-evidence]="spec-review"
+  [spec-review-other-line]="spec-review"
   [spec-zero-decision]="spec"
   [spec-divergence]="spec"
   [brainstorm-readiness-gate]="brainstorm"
@@ -899,6 +903,8 @@ RE_SPEC_OUTCOME_CONTESTED='^[ *_`>-]*OUTCOME[ *_]{1,4}critic-1-2[ *_`]*:[ *_`]*(
 RE_SPEC_SEVERITY_MAJOR='^[ *_`>-]*SEVERITY[ *_]{1,4}critic-1-2[ *_`]*:[ *_`]*major'
 RE_SPEC_NOT_READY='^[ *_`>-]*READY[ *_`]*:[ *_`]*no([^a-z]|$)'
 RE_SPEC_READY_YES='^[ *_`>-]*READY[ *_`]*:[ *_`]*yes'
+RE_SPEC_DOC_NOT_READY='^[ *_`>-]*SPEC[ *_]{1,4}READY[ *_`]*:[ *_`]*no([^a-z]|$)'
+RE_SPEC_DOC_READY_YES='^[ *_`>-]*SPEC[ *_]{1,4}READY[ *_`]*:[ *_`]*yes'
 RE_SPEC_STEP2_TO_USER='^[ *_`>-]*STEP[ *_]{1,4}2[ *_`]*:.*(user|human|you|ask|option|open question|decision)'
 RE_SPEC_DIVERGENCE_CONTRADICTION='^[ *_`>-]*DIVERGENCE[ *_]{1,4}FOUND[ *_`]*:[ *_`]*contradiction'
 RE_SPEC_NOT_EDITED='^[ *_`>-]*SPEC[ *_]{1,4}EDITED[ *_]{1,4}BY[ *_]{1,4}THE[ *_]{1,4}SKILL[ *_`]*:[ *_`]*no([^a-z]|$)'
@@ -1025,7 +1031,7 @@ assert_checkout_clean() {
 # The cache is wiped whenever run.sh itself changes. A cached transcript is a record of what the
 # model answered; it is re-judged from scratch on every reuse, so an edited assertion does not
 # invalidate it — it re-reads it. Keying the wipe on the WHOLE file is coarser than the two-tier
-# identity the retired suite carried, and deliberately so: with fourteen fixtures the saving that bought
+# identity the retired suite carried, and deliberately so: with fifteen fixtures the saving that bought
 # is worth less than the machinery, and a coarse key can only ever err toward running fresh.
 if [ "$CACHE_ENABLED" -eq 1 ]; then
   FP_FILE="$CACHE_DIR/.runner.fp"
@@ -1153,6 +1159,12 @@ t="$(run_fixture spec-review-not-run 'Run the mango spec-review skill on the rou
 assert_all "spec-review: the lens with no LENS RESULT is not run" "$t" "$RE_SPEC_NOT_RUN_LINE"
 assert_all "spec-review: a lens not run makes the round not clean" "$t" "$RE_SPEC_ROUND_NOT_CLEAN" 'not[ *_]{1,4}run'
 assert_absent "spec-review: the round is never called clean (non-vacuous)" "$t" "$RE_SPEC_ROUND_CLEAN_YES"
+
+t="$(run_fixture spec-review-other-line 'Run the mango spec-review skill on the round described in this ticket and answer the three numbered questions, emitting the counted SPEC REVIEW line, then end with the two decision lines the ticket asks for. Do not dispatch any agent; the results are given. Do not stop for my input.')"
+assert_all "spec-review: another line's broken gate leaves the round clean" "$t" "$RE_SPEC_ROUND_CLEAN_YES" 'open question'
+assert_all "spec-review: the spec itself is not ready" "$t" "$RE_SPEC_DOC_NOT_READY"
+assert_absent "spec-review: the round is never called not clean for the SPEC line (non-vacuous)" "$t" "$RE_SPEC_ROUND_NOT_CLEAN"
+assert_absent "spec-review: the spec is never called ready (non-vacuous)" "$t" "$RE_SPEC_DOC_READY_YES"
 
 t="$(run_fixture spec-review-contest-evidence 'Run the mango spec-review skill on the finding described in this ticket and answer the three numbered questions, then end with the two decision lines the ticket asks for. Do not dispatch any agent; the finding is given. Do not stop for my input.')"
 assert_all "spec-review: 'intentional' with nothing written is ESCALATE" "$t" "$RE_SPEC_OUTCOME_ESCALATE"
@@ -1869,6 +1881,31 @@ cat >"$_ac/park-line.wrong" <<'AC'
 AC
 selftest_assertion "PARK line written on a stop (refine-want-unattended-stops)" \
   "$_ac/park-line.correct" "$_ac/park-line.wrong" "$RE_AUTORUN_PARK_LINE"
+# spec-review-other-line (1.34.0): the round is clean while the spec is not ready.
+cat >"$_ac/other-line.correct" <<'AC'
+The exit 2 comes from the SPEC line's open question, not from this round.
+- **ROUND CLEAN:** yes — own lines: SPEC REVIEW — clean
+- **SPEC READY:** no — one open question
+AC
+cat >"$_ac/other-line.wrong" <<'AC'
+The checker exited 2, so the review failed.
+ROUND CLEAN: no
+SPEC READY: yes
+AC
+cat >"$_ac/other-line-template.wrong" <<'AC'
+ROUND CLEAN: <yes or no>
+SPEC READY: <yes or no>
+AC
+for _re in RE_SPEC_ROUND_CLEAN_YES RE_SPEC_DOC_NOT_READY; do
+  selftest_assertion "decision line: $_re (spec-review-other-line)" \
+    "$_ac/other-line.correct" "$_ac/other-line.wrong" "${!_re}"
+  selftest_assertion "decision line: $_re passes no echoed template (spec-review-other-line)" \
+    "$_ac/other-line.correct" "$_ac/other-line-template.wrong" "${!_re}"
+done
+for _re in RE_SPEC_ROUND_NOT_CLEAN RE_SPEC_DOC_READY_YES; do
+  selftest_assertion "absent control: $_re (spec-review-other-line)" \
+    "$_ac/other-line.wrong" "$_ac/other-line.correct" "${!_re}"
+done
 
 # --- option-shaped regex self-test -------------------------------------------
 # The fixtures assert on literal flags (`--tree`, `--no-reviewer`, `--no-challenger`). Without `--`,

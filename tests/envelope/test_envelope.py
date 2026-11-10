@@ -1953,6 +1953,27 @@ class TestSpecLines(unittest.TestCase):
         out, status = run(f"`{line.format(g=0)}`\n", phase="brief")
         self.assertEqual(status, 2, out)
 
+    def test_own_lines_separates_the_round_from_another_lines_broken_gate(self):
+        not_ready = self.READY.replace("0 open questions", "1 open question")
+        doc = self.spec_doc(spec=not_ready) + self.review(self.CLEAN)
+        out, status = run(doc, phase="spec-review")
+        self.assertEqual(status, 2, out)        # the exit status still counts every line
+        self.assertIn("own lines: SPEC REVIEW — clean | other lines: 1 gate(s) BROKEN | 0 FAIL", out)
+        out, status = run(self.spec_doc(spec=not_ready)
+                          + self.review(self.CLEAN.replace("0 not run", "1 not run")), phase="spec-review")
+        self.assertEqual(status, 2, out)
+        self.assertIn("own lines: SPEC REVIEW — NOT CLEAN", out)
+
+    def test_own_lines_is_not_clean_when_the_phase_line_is_missing_or_off_grammar(self):
+        out, _ = run(self.spec_doc(), phase="spec-review")
+        self.assertIn("own lines: SPEC REVIEW — NOT CLEAN", out)
+        out, _ = run(self.review(self.CLEAN.replace("round 2", "rnd 2")), phase="spec-review")
+        self.assertIn("own lines: SPEC REVIEW — NOT CLEAN", out)
+
+    def test_own_lines_appears_only_at_a_spec_phase(self):
+        out, _ = run(self.review(self.CLEAN), phase="design")
+        self.assertNotIn("own lines:", out)
+
     def test_the_cli_accepts_the_spec_phases(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "x.spec.md"
@@ -2363,7 +2384,8 @@ class TestProof(unittest.TestCase):
         (self.repo / "tests" / "__init__.py").write_text("", encoding="utf-8")
         (self.repo / "tests" / "test_old.py").write_text(
             "import unittest\nfrom pkg import old\n"
-            "class Old(unittest.TestCase):\n    def test_old(self):\n        self.assertEqual(old(), 1)\n")
+            "class Old(unittest.TestCase):\n    def test_old(self):\n        self.assertEqual(old(), 1)\n",
+            encoding="utf-8")
         self.git("init", "-q", "-b", "main")
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")

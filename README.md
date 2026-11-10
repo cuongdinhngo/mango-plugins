@@ -1,6 +1,6 @@
 # mango-plugins
 
-![version](https://img.shields.io/badge/version-1.33.0-blue)
+![version](https://img.shields.io/badge/version-1.34.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 [![validate](https://github.com/cuongdinhngo/mango-plugins/actions/workflows/validate.yml/badge.svg)](https://github.com/cuongdinhngo/mango-plugins/actions/workflows/validate.yml)
 
@@ -105,7 +105,7 @@ learned straight back into mango ([record](./docs/MATURITY.md)):
 ## Quality gates
 
 Every release passes `validate.py` and the dispatch-free script suites in CI on every push, a
-per-skill smoke guard of 22 fixtures whenever a skill changes, and an on-demand [golden e2e](./tests/e2e/) that drives one ticket end to end through `autorun`.
+per-skill smoke guard of 23 fixtures whenever a skill changes, and an on-demand [golden e2e](./tests/e2e/) that drives one ticket end to end through `autorun`.
 [Gate detail](./docs/MATURITY.md) · [Experimental features](./plugins/mango/principles/maturity.md) · [cost](./docs/COST.md) · [protocol](./docs/PROTOCOL.md) v0.1 (Draft), conformance L2 · [roadmap](./docs/ROADMAP.md).
 
 ## Update, pin, contribute
@@ -115,6 +115,6 @@ Every push to `main` ships; each version bump is tagged `v<version>` with a [Git
 ```
 /plugin marketplace update mango-plugins                    # update to the latest
 /plugin install mango@mango-plugins
-/plugin marketplace add cuongdinhngo/mango-plugins#v1.33.0  # or pin a tag (current shown; any works)
+/plugin marketplace add cuongdinhngo/mango-plugins#v1.34.0  # or pin a tag (current shown; any works)
 ```
 [CONTRIBUTING.md](./CONTRIBUTING.md) — read *Skills are directive-only* before editing a skill. MIT — [LICENSE](./LICENSE).
