@@ -43,6 +43,7 @@ By hand: copy `config/harness.minimal.json` to `.harness.json`, replace each `RE
 | `/mango:solve` | orchestrator | Runs the phases in order, holding every gate; resumes from the working doc. |
 | `/mango:quick` | lite lane | One combined pre-code gate, execute, reviewer-only check, final gate. |
 | `/mango:autorun` | unattended | Same phases, gates closed on artifacts, stops at the PR; never merges. |
+| `/mango:orchestrate` | unattended fleet | Several tickets, each through `autorun` in its own worktree; a parked ticket frees its slot; prints the merge order; never merges. |
 | `/mango:breakdown` | epic path | Splits an epic into tickets with an INVEST self-check, behind a human gate. |
 | `/mango:challenge` | one-shot | Runs the ticket-blind challenger once on any branch; advisory, writes nothing. |
 | `/mango:brainstorm` | spec (pre-ticket) | Turns an idea into a brief: one question per turn, reviewer lenses only when you are ready. |
@@ -59,9 +60,10 @@ By hand: copy `config/harness.minimal.json` to `.harness.json`, replace each `RE
 
 ## Agents
 
-All agents except `implementer` are **read-only** — they produce verdicts and findings, never edits.
-`implementer` is the one writer: it lands a Gate-2-approved change list on the branch it is given and
-returns raw evidence; it never decides.
+All agents except `implementer` and `ticket-runner` are **read-only** — they produce verdicts and
+findings, never edits. `implementer` lands a Gate-2-approved change list on the branch it is given and
+returns raw evidence; it never decides. `ticket-runner` runs `autorun` for one ticket in its own worktree
+for `/mango:orchestrate`, and returns one line.
 
 | Agent | Role | Model |
 |-------|------|-------|
@@ -73,12 +75,14 @@ returns raw evidence; it never decides.
 | `spec-reviewer` | One lens over a spec or design doc; `Read, Grep, Glob` only, no CLAUDE.md at start | Sonnet |
 | `onboarder` | Wayfinding / orientation in an unfamiliar codebase | Sonnet |
 | `extractor` | Bulk read-and-extract across many files (gathers context; never concludes) | Haiku |
+| `ticket-runner` | One ticket's `autorun` inside its worktree, stopping at Gate 2 or the PR; parks, never asks | Session model |
 
 ## Learn more
 
 | If you want to… | Read |
 |---|---|
 | set a project up | [Set up a project](../../docs/howto/set-up-a-project.md) |
+| run a batch of tickets overnight | [Run a fleet](../../docs/howto/run-a-fleet.md) |
 | understand the phases, tiers and epic path | [The lifecycle](../../docs/concepts/lifecycle.md) |
 | hand a ticket over for the night | [Unattended runs](../../docs/concepts/unattended-runs.md) |
 | use the frontend gates | [Frontend track](../../docs/concepts/frontend-track.md) |

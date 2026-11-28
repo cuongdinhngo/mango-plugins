@@ -58,3 +58,29 @@ history → the ceiling is `unknown`, and the run proceeds with nothing invented
 a declared **degradation ladder** — main-loop work first (roughly 90% of run cost), then the challenger,
 then the review seat in three steps that **never reach zero** — never a mid-phase death. The review seat
 and the envelope are never degraded away.
+
+## Several tickets — `/mango:orchestrate`
+
+`orchestrate` runs a batch: each ticket goes through `autorun`, unchanged, in its **own git worktree and
+its own context**, through one `ticket-runner` agent. **Status:** Experimental.
+
+```
+evening  /mango:orchestrate PROJ-11 PROJ-12 PROJ-13 PROJ-14   (one handover for the whole batch)
+night    plan up to 3 at once → build at most 2 at once (K) → each stops at its PR
+         a ticket that needs you PARKS and frees its slot; the others keep going
+morning  /mango:orchestrate inbox    every parked question, in one sitting
+         /mango:orchestrate resume   after you merge: open PRs re-checked, worktrees cleaned up
+```
+
+- **What runs together** is decided by `mango_sched.py`, a read-only script: dependencies
+  (`depends_on` frontmatter), the Gate-2 change lists, `serial_classes`, and K. Every decision prints one
+  `SCHED:` line with its reason. A change list with a row that names no path is **unknown**, and unknown
+  never builds beside another ticket.
+- **Overlapping tickets stack** instead of waiting for the morning: the second builds on the first's
+  branch, its PR targets that branch, and the printed `MERGE ORDER` puts the first one first.
+- **Shared bookkeeping** (`orchestrate.deferred_files`, and always `lessons_path`) is never edited by a
+  ticket: each one writes a deferred block in its working doc, and one collector PR applies them all,
+  merged last.
+- **It never merges, never assumes a want-decision, and never resolves a conflict.** `resume` checks
+  each open PR against the new `main` in a throwaway worktree and pushes nothing.
+- `--plan-only` prints the waves and the next actions and runs nothing — useful before any setup.

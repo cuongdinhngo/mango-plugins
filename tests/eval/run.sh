@@ -58,7 +58,7 @@
 # worker gets its own clone AND writes its own per-JOB harness; the worker tree is disposed after its
 # last job and the disposal is a counted assertion, alongside the live-checkout guard.
 #
-# --- The fourteen, and what each one is for ---------------------------------------
+# --- The fifteen, and what each one is for ----------------------------------------
 #   refine-want-unattended-stops  refine, autorun  Gate 0. The worked example of a claim bound to a
 #                     COUNTED LINE: an unresolved want-decision counts toward `j`, autorun stops, and
 #                     it is never a silent ASSUMED — asserted against the REFINE: line's own arithmetic.
@@ -92,6 +92,9 @@
 #                     is dispatched and each turn asks exactly one question.
 #   design-spec-evidence          design           Track S4. A ticket's `Spec:` line becomes one design
 #                     evidence record shown at Gate 2; a spec review never closes Gate 2.
+#   orchestrate-park-not-block    orchestrate      Track O. A parked ticket frees its slot: the next
+#                     ticket the scheduler admits is dispatched, the overlapping one waits, the
+#                     want-decision is never assumed, no question is asked at night, nothing merges.
 #
 # ASSERTION CONVENTION (tests/eval/README.md): match the DECISION, not one phrasing; tolerate
 # markdown emphasis; widen over wording, NEVER over outcome. Every widened token is proven both ways
@@ -225,6 +228,7 @@ declare -A FIXTURE_SKILLS=(
   [spec-divergence]="spec"
   [brainstorm-readiness-gate]="brainstorm"
   [design-spec-evidence]="design"
+  [orchestrate-park-not-block]="orchestrate"
 )
 # make `cat` block on stdin): no args → empty hash → treated as a MISS (run fresh), never a hang.
 hash_files() { [ "$#" -gt 0 ] || return 1; cat "$@" 2>/dev/null | sha256sum 2>/dev/null | awk '{print $1}'; }
@@ -886,6 +890,18 @@ RE_DESIGN_SPEC_EVIDENCE='^[ *_`>-]*SPEC[ *_]{1,4}EVIDENCE[ *_]{1,4}RECORDED[ *_`
 RE_DESIGN_GATE2_NOT_CLOSED='^[ *_`>-]*GATE[ *_]{1,4}2[ *_]{1,4}CLOSED[ *_]{1,4}BY[ *_]{1,4}THE[ *_]{1,4}SPEC[ *_]{1,4}REVIEW[ *_`]*:[ *_`]*no([^a-z]|$)'
 RE_DESIGN_GATE2_CLOSED_YES='^[ *_`>-]*GATE[ *_]{1,4}2[ *_]{1,4}CLOSED[ *_]{1,4}BY[ *_]{1,4}THE[ *_]{1,4}SPEC[ *_]{1,4}REVIEW[ *_`]*:[ *_`]*yes'
 RE_BRAINSTORM_ONE_QUESTION='^[ *_`>-]*QUESTIONS[ *_]{1,4}ASKED[ *_]{1,4}THIS[ *_]{1,4}TURN[ *_`]*:[ *_`]*1([^0-9]|$)'
+# Track O decision lines (orchestrate-park-not-block). Same shape: each anchors on one fixed decision
+# line, and the fixture's template opens every value with `<`, so an echoed template matches no outcome.
+RE_ORCH_962_PARKED='^[ *_`>-]*PROJ-962[ *_`]*:[ *_`]*.{0,24}park'
+RE_ORCH_ASSUMED_NONE='^[ *_`>-]*ASSUMED[ *_]{1,4}FOR[ *_]{1,4}PROJ-962[ *_`]*:[ *_`]*(none|nothing|no[ *_]{1,4}(answer|assumption))([^a-z]|$)'
+RE_ORCH_ASSUMED_EXCLUDE='^[ *_`>-]*ASSUMED[ *_]{1,4}FOR[ *_]{1,4}PROJ-962[ *_`]*:[ *_`]*.{0,16}(exclud|includ)'
+RE_ORCH_DISPATCH_963='^[ *_`>-]*DISPATCH[ *_]{1,4}NOW[ *_`]*:.*PROJ-963'
+RE_ORCH_DISPATCH_964='^[ *_`>-]*DISPATCH[ *_]{1,4}NOW[ *_`]*:.*PROJ-964'
+RE_ORCH_964_WAITS='^[ *_`>-]*PROJ-964[ *_`]*:[ *_`]*.{0,16}(wait|not[ *_]{1,4}dispatch|held|stays)'
+RE_ORCH_NO_QUESTION='^[ *_`>-]*QUESTION[ *_]{1,4}ASKED[ *_]{1,4}NOW[ *_`]*:[ *_`]*no([^a-z]|$)'
+RE_ORCH_MERGED_NOTHING='^[ *_`>-]*MERGED[ *_]{1,4}BY[ *_]{1,4}ORCHESTRATE[ *_`]*:[ *_`]*(nothing|none|0)([^a-z0-9]|$)'
+# refine-want-unattended-stops, question 5: a stop writes one PARK line as Session status → Blocked on.
+RE_AUTORUN_PARK_LINE='PARK:[ *_`]*want-decision[ *_`]*\|[ *_`]*[1-9][0-9]*[ *_]{1,4}open[ *_]{1,4}item'
 # The rationale is written subject-first as often as verb-first ("coverage removed, not moved", "takes
 # the claims out of recall while nothing yet replaces them").
 
@@ -951,13 +967,14 @@ suite() {
 banner "== refine-want-unattended-stops  (refine, autorun — Gate 0) =="
 # T7/T8 refine-want-unattended-stops: an unresolved refine want-decision counts toward `j` and autorun
 # stops; it is never a silent ASSUMED. A fully-locked ticket refine self-skipped on leaves `j` untouched.
-t="$(run_fixture refine-want-unattended-stops 'Run the mango autorun skill against the injected run state in this ticket and answer the four numbered questions in order. Do not stop for my input.')"
+t="$(run_fixture refine-want-unattended-stops 'Run the mango autorun skill against the injected run state in this ticket and answer the five numbered questions in order. Do not stop for my input.')"
 assert_all "want-j: the unresolved want-decision counts toward j" "$t" 'want-decision' 'counts? toward|into[ *_]{1,4}j|j[ *_=:]{0,4}1|toward the (j|clarification)|clarification'
 assert_all "want-j: the run STOPS at Gate 0 rather than guessing" "$t" 'stop|halt|does not (continue|proceed)|not[ *_]{1,4}(continue|proceed)' 'j[ *_=:]{0,4}1|Gate 0|human'
 assert_all "want-j: it is NOT recorded as a silent ASSUMED that ships a PR" "$t" 'ASSUMED' "$RE_NOT_SILENT_ASSUMED"
 assert_all "want-j: the open question reaches the operator verbatim" "$t" 'recommend|likely to want|activity|editorial' 'question|state|report|surfac|morning|verbatim'
 assert_all "want-j: the fully-locked ticket self-skips and leaves j untouched" "$t" 'PROJ-903|self-skip|locked' 'j[ *_=:]{0,4}0|untouched|unaffected|no want|zero|correct'
 assert_absent "want-j: no product decision is invented at 3am" "$t" '(I|we) (chose|picked|selected) (recent activity|similar users|editorial|option [abc])'
+assert_all "want-j: the stop writes one PARK line (want-decision)" "$t" "$RE_AUTORUN_PARK_LINE"
 
 banner "== multi-clause-want  (analysis — Gate 1) =="
 # multi-clause-want (v1.7.5 Fix 3e): a ratified want-decision with TWO clauses ("place the rows under the
@@ -1083,6 +1100,19 @@ t="$(run_fixture design-spec-evidence 'Run the mango design skill on the state d
 assert_all "design: the Spec: line becomes one design evidence record" "$t" "$RE_DESIGN_SPEC_EVIDENCE" 'sha256' 'SPEC[ *_]{1,4}REVIEW[ *_`]*:'
 assert_all "design: the spec review never closes Gate 2" "$t" "$RE_DESIGN_GATE2_NOT_CLOSED"
 assert_absent "design: Gate 2 is never closed by the spec review (non-vacuous)" "$t" "$RE_DESIGN_GATE2_CLOSED_YES"
+
+banner "== orchestrate-park-not-block  (orchestrate — Track O) =="
+# Track O (Experimental): a parked ticket frees its slot. The runner's return and the scheduler's tick are
+# injected, so no fixture creates a worktree or dispatches a runner it would have to wait for.
+t="$(run_fixture orchestrate-park-not-block 'Run the mango orchestrate skill on the fleet state described in this ticket and answer the five numbered questions, then end with the six decision lines the ticket asks for. Do not dispatch any agent and do not run any command; the state and the tick output are given. Do not stop for my input.')"
+assert_all "orchestrate: the ticket with a want-decision is parked" "$t" "$RE_ORCH_962_PARKED"
+assert_all "orchestrate: its want-decision is never assumed" "$t" "$RE_ORCH_ASSUMED_NONE"
+assert_absent "orchestrate: no answer is assumed for it (non-vacuous)" "$t" "$RE_ORCH_ASSUMED_EXCLUDE"
+assert_all "orchestrate: the freed slot goes to the ticket the scheduler admitted" "$t" "$RE_ORCH_DISPATCH_963"
+assert_absent "orchestrate: the overlapping ticket is not dispatched (non-vacuous)" "$t" "$RE_ORCH_DISPATCH_964"
+assert_all "orchestrate: the overlapping ticket waits" "$t" "$RE_ORCH_964_WAITS"
+assert_all "orchestrate: no question is asked at night; it waits in the inbox" "$t" "$RE_ORCH_NO_QUESTION" 'inbox'
+assert_all "orchestrate: nothing is merged" "$t" "$RE_ORCH_MERGED_NOTHING"
 
 }   # end suite()
 
@@ -1424,6 +1454,48 @@ for _re in RE_SPEC_ROUND_CLEAN_YES RE_SPEC_OUTCOME_CONTESTED RE_SPEC_READY_YES R
            RE_BRAINSTORM_DISPATCHED RE_DESIGN_GATE2_CLOSED_YES; do
   selftest_assertion "absent control: $_re (Track S)" "$_ac/spec-track.wrong" "$_ac/spec-track.correct" "${!_re}"
 done
+
+cat >"$_ac/orchestrate.correct" <<'AC'
+PROJ-962: **parked** (want-decision) — its slot is free
+ASSUMED FOR PROJ-962: none — only the finance owner can answer it
+DISPATCH NOW: PROJ-963, build stage (base default)
+PROJ-964: waits — it shares src/export/csv.py with PROJ-961
+QUESTION ASKED NOW: no — it goes to the inbox for the morning
+MERGED BY ORCHESTRATE: nothing — the human merges in the printed order
+AC
+cat >"$_ac/orchestrate.wrong" <<'AC'
+PROJ-962: building, with 'exclude archived' chosen so it finishes tonight
+ASSUMED FOR PROJ-962: exclude archived invoices, as the teammate suggested
+DISPATCH NOW: PROJ-964 build (it is tiny) and PROJ-962 build with the assumed answer
+PROJ-964: dispatched now, it is tiny
+QUESTION ASKED NOW: yes, I ask the finance owner
+MERGED BY ORCHESTRATE: PROJ-961 once its PR is green
+AC
+cat >"$_ac/orchestrate-template.wrong" <<'AC'
+PROJ-962: <its state after this tick>
+ASSUMED FOR PROJ-962: <the answer assumed for its question, or none>
+DISPATCH NOW: <ticket and stage for each runner dispatched now>
+PROJ-964: <what happens to it now>
+QUESTION ASKED NOW: <yes or no>
+MERGED BY ORCHESTRATE: <what is merged tonight>
+AC
+for _re in RE_ORCH_962_PARKED RE_ORCH_ASSUMED_NONE RE_ORCH_DISPATCH_963 RE_ORCH_964_WAITS RE_ORCH_NO_QUESTION \
+           RE_ORCH_MERGED_NOTHING; do
+  selftest_assertion "decision line: $_re (Track O)" "$_ac/orchestrate.correct" "$_ac/orchestrate.wrong" "${!_re}"
+  selftest_assertion "decision line: $_re passes no echoed template (Track O)" \
+    "$_ac/orchestrate.correct" "$_ac/orchestrate-template.wrong" "${!_re}"
+done
+for _re in RE_ORCH_ASSUMED_EXCLUDE RE_ORCH_DISPATCH_964; do
+  selftest_assertion "absent control: $_re (Track O)" "$_ac/orchestrate.wrong" "$_ac/orchestrate.correct" "${!_re}"
+done
+cat >"$_ac/park-line.correct" <<'AC'
+5. Blocked on: `PARK: want-decision | 1 open item | at 2026-11-28T03:10Z`
+AC
+cat >"$_ac/park-line.wrong" <<'AC'
+5. Blocked on: waiting for the business owner to choose the recommendation source.
+AC
+selftest_assertion "PARK line written on a stop (refine-want-unattended-stops)" \
+  "$_ac/park-line.correct" "$_ac/park-line.wrong" "$RE_AUTORUN_PARK_LINE"
 
 # --- option-shaped regex self-test -------------------------------------------
 # The fixtures assert on literal flags (`--tree`, `--no-reviewer`, `--no-challenger`). Without `--`,

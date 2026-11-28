@@ -44,6 +44,7 @@ Gaps the phases close:
 | **2** | Honest gate records; status card; profiles; a lighter template | Phase 1 done **and** ≥ 3 real tickets recorded as aggregate rows under the data rules | e2e doc's gate history rebuilt by script, with no `by human` line; card printed into the PR body; v0.2 docs run `standard`; `ticket.md` words lower than 4,278 with the smoke guard green |
 | **3** | Enforcement (observe) and a PR check | Phase 2 done **and** the A-00 decision taken | hook reports out-of-phase writes; CI check passes a valid PR and fails a moved branch, labelled "consistency and binding" |
 | **4** | Measure and decide | Phase 3 done **and** the real-ticket data threshold met | cost and calibration rows; decisions on protocol v1.0 and the Later list |
+| **O** | Track O, Experimental: `/mango:orchestrate` runs several tickets, each through `autorun` in its own worktree; a stop parks (`PARK`) and frees its slot | alongside Phase 2; reads only what ships today | O0 [host spike](./spikes/orchestrate-host.md); O1 shipped in 1.25.0; O2 ≥ 3 real fleets as aggregate rows (never-blocked 100%, ≤ 1 inbox sitting, 0 bookkeeping conflicts); O3 decide K = 3, or K = 1 if parallelism ≤ 1.2 |
 
 Rules: one phase at a time on the main line; independent tasks of the next phase may start early if
 they touch nothing the current phase changes. Real-ticket data collection runs from Phase 1 onward,

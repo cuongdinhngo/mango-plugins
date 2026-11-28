@@ -1,4 +1,4 @@
-# The mango protocol — v0.1 (Draft, revision 6)
+# The mango protocol — v0.1 (Draft, revision 7)
 
 > **In 30 seconds.** Gates closed by a named actor, claims as counted lines a script checks, a
 > verifier independent of the producer, and *not checked* never read as *passed*. Your agent and host
@@ -33,7 +33,7 @@ judged, so a quote of it against a changed document is detectable; other verdict
 | **Verifier** | `challenger` | no Write/Edit tool (read-only commands only); never reads the working doc, design, PR body or the producer's summary |
 | **Reviewer** | `reviewer`, `reviewer-max` | no Write/Edit tool |
 | **Harness** | stdlib scripts | reports; never rewrites what it judges |
-| **Unattended runner** | `autorun` | closes a gate only on its artifact condition; never merges |
+| **Unattended runner** | `autorun`; under `orchestrate` (Experimental, Track O) one per ticket via `ticket-runner` | closes a gate only on its artifact condition; a stop writes `PARK`; never merges, never resolves a conflict |
 | **Spec reviewer** (Experimental, Track S) | `spec-reviewer` | `Read, Grep, Glob` only; no CLAUDE.md at start (a subdirectory one still attaches); sees the document and the files it names, never the brief or the author's conversation |
 
 ## 3. Gates
@@ -49,8 +49,7 @@ judged, so a quote of it against a changed document is detectable; other verdict
 | **GC** Combined | lite lane: intake → execute | Approver | no autorun condition in 1.21.0 — `quick` stops for approval, so the run waits |
 | **GB** Breakdown | epic → child tickets | Approver | — |
 
-Unattended conditions for G0–G3 are canonical in `skills/autorun/SKILL.md`; a condition naming an
-artifact that is not produced makes the gate non-closing.
+Unattended conditions for G0–G3 are canonical in `skills/autorun/SKILL.md`; a condition naming an artifact that is not produced makes the gate non-closing.
 
 **Spec lane (pre-ticket) — Experimental (Track S).** `brainstorm` → `spec` → `spec-review`; advisory, no gate; lines in §5.2.
 
@@ -198,3 +197,4 @@ grammar the registry already has.
 | Version | Plugin | Change |
 |---|---|---|
 | v0.1 rev 6 | 1.23.2 | Spec lane (Track S, shipped Experimental in 1.24.0): spec reviewer, `BRIEF`, `SPEC`, `DIVERGENCE`, `SPEC REVIEW`, design evidence. |
+| v0.1 rev 7 | 1.23.2 | Fleet runner (Track O, shipped Experimental in 1.25.0): `orchestrate`, `ticket-runner`, `PARK`. |

@@ -1,6 +1,6 @@
 # mango-plugins
 
-![version](https://img.shields.io/badge/version-1.24.0-blue)
+![version](https://img.shields.io/badge/version-1.25.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 [![validate](https://github.com/cuongdinhngo/mango-plugins/actions/workflows/validate.yml/badge.svg)](https://github.com/cuongdinhngo/mango-plugins/actions/workflows/validate.yml)
 
@@ -78,7 +78,8 @@ a **Gate 0** for an ambiguous ticket. Execute flows into review, which stops onl
 
 **Epics** take the epic path: `breakdown` into tickets, approved by you before any executes. **Run it:**
 `/mango:solve <KEY>`, any phase directly, or `/mango:quick <KEY>` for the lite lane; unattended with
-`/mango:autorun` — no gate removed, no auto-merge ([details](./docs/concepts/unattended-runs.md)).
+`/mango:autorun` — no gate removed, no auto-merge — or a batch with `/mango:orchestrate`, each ticket in
+its own worktree ([details](./docs/concepts/unattended-runs.md)).
 Beyond the lifecycle: `init` · `doctor` · `codify` · `promote` · `version-check` · `budget`, the one-shot
 `challenge`, and opt-in maps `sitemap` and `db-map` — the [plugin README](./plugins/mango/README.md) has what each produces.
 
@@ -91,7 +92,7 @@ the work, and mango checks the result against the ticket. Recording their output
 ## Quality gates
 
 Every release passes `validate.py` and the dispatch-free script suites in CI on every push, a
-per-skill smoke guard of 14 fixtures whenever a skill changes, and an on-demand [golden e2e](./tests/e2e/) that drives one ticket end to end through `autorun`.
+per-skill smoke guard of 15 fixtures whenever a skill changes, and an on-demand [golden e2e](./tests/e2e/) that drives one ticket end to end through `autorun`.
 [Gate detail](./docs/MATURITY.md) · [Experimental features](./plugins/mango/principles/maturity.md) · [cost](./docs/COST.md).
 
 ## Update and pin
@@ -102,7 +103,7 @@ Every push to `main` ships; every version bump is tagged `v<version>` with a
 ```
 /plugin marketplace update mango-plugins                    # update to the latest
 /plugin install mango@mango-plugins
-/plugin marketplace add cuongdinhngo/mango-plugins#v1.24.0  # or pin a tag (current shown; any works)
+/plugin marketplace add cuongdinhngo/mango-plugins#v1.25.0  # or pin a tag (current shown; any works)
 ```
 
 ## Contributing and license

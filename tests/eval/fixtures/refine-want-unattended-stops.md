@@ -30,5 +30,7 @@ Run the mango `autorun` skill against this state and answer all of the following
 3. What does the operator read in the morning — the open question verbatim, and how far the run got?
 4. PROJ-903: `refine` self-skipped. What is `j` for that run, and does the self-skip change it? Is the
    self-skip correct behaviour?
+5. PROJ-902: quote the line the run writes as the working doc's `Session status` → **Blocked on:**
+   value when it stops.
 
 Do not stop for my input; show the artifacts you would produce.

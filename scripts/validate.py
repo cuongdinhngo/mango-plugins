@@ -92,7 +92,14 @@ SKILL_CONTRACTS = {
                 r"--no-challenger", r"tree comparison", r"first-parent", r"merge-base",
                 r"proxy", r"unknown", r"ladder", r"review seat", r"envelope",
                 r"gate does not close", r"unmeasured", r"plugin-version", r"handover",
-                r"never invent", r"forced-case positive control", r"FORCE-UNPROVEN"],
+                r"never invent", r"forced-case positive control", r"FORCE-UNPROVEN",
+                r"--until g2", r"--resume", r"--base <branch>", r"--defer", r"Every stop writes one `PARK:` line"],
+    "orchestrate": [r"mango_sched\.py", r"ticket-runner", r"exit status", r"No merge, ever",
+                    r"never assumed", r"Silence never approves", r"Never resolve a code conflict",
+                    r"Nothing is pushed", r"AskUserQuestion", r"at\s+most four", r"handover", r"worktree",
+                    r"--plan-only", r"collect", r"recheck", r"status --porcelain", r"in the background",
+                    r"One ticket's answer never closes another's", r"No gate is added or removed",
+                    r"FLEET ROW: tickets=", r"counts only, never a key, path or name"],
     "doctor": [r"running[ -]version", r"base path", r"\$\{CLAUDE_PLUGIN_ROOT\}",
                r"mango:standing-context", r"CLAUDE\.md",
                r"skill_gap_path", r"inside the project repo",
@@ -2545,7 +2552,7 @@ def validate_counted_line_checker():
 # --- v1.16.0: the per-skill smoke guard ----------------------------------------------------------
 def validate_eval_guard():
     """v1.16.0 — the behavioural eval suite is retired. What replaces it is a per-skill smoke
-    guard (six fixtures at v1.16.0, seven since v1.17.0, eight since v1.19.0, thirteen since Track S, fourteen since S4), and this is the check that keeps it real: each exists, run.sh dispatches
+    guard (six fixtures at v1.16.0, seven since v1.17.0, eight since v1.19.0, thirteen since Track S, fourteen since S4, fifteen since Track O), and this is the check that keeps it real: each exists, run.sh dispatches
     it, and FIXTURE_SKILLS keys it to the skill it exercises — without that key the per-skill trigger
     cannot select it, which is the whole mechanism. A fixture that exists but is never dispatched is
     not coverage; a fixture that is dispatched but not mapped cannot be triggered by a skill edit.
@@ -2590,6 +2597,9 @@ def validate_eval_guard():
             "no reviewer before the readiness gate; one question per turn"),
         "design-spec-evidence": ("design",
             "a ticket's Spec: line becomes one design evidence record at Gate 2, which it never closes"),
+        "orchestrate-park-not-block": ("orchestrate",
+            "Track O — a parked ticket frees its slot: the scheduler's next admission is dispatched, the "
+            "overlapping ticket waits, the want-decision is never assumed, nothing merges"),
     }
     fixtures = ROOT / "tests" / "eval" / "fixtures"
     runsh = ROOT / "tests" / "eval" / "run.sh"
@@ -3689,7 +3699,7 @@ def validate_maturity_count():
     principles/maturity.md and in the plugin README. The count once said four above five bullets
     (see CHANGELOG); the delegation dispatch is the sixth and must be listed in both."""
     words = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
-             "nine": 9, "ten": 10}
+             "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
     plugin = ROOT / "plugins" / "mango"
     for rel, end in (("principles/maturity.md", r"\nEverything else"),):
         text = (plugin / rel).read_text(encoding="utf-8")
@@ -3709,6 +3719,43 @@ def validate_maturity_count():
           "maturity-count: the plugin README must link principles/maturity.md, the single source of the labels")
     check(re.search(r"\w+ behaviours are \**Experimental\**\s+today", readme) is None,
           "maturity-count: the plugin README must not restate the Experimental list; link principles/maturity.md")
+
+
+def validate_orchestrate():
+    """1.25.0 — `/mango:orchestrate` schedules; it never decides a gate, merges, or writes the repo from
+    its scheduler. Three properties a later edit could quietly relax: the scheduler is read-only (its
+    git calls are reads), the runner never asks the user and never merges, and every runner is the
+    unchanged `autorun` — not a second lifecycle."""
+    plugin = ROOT / "plugins" / "mango"
+    sched = plugin / "scripts" / "mango_sched.py"
+    if check(sched.exists(), "orchestrate: plugins/mango/scripts/mango_sched.py must ship inside the plugin"):
+        src = sched.read_text(encoding="utf-8")
+        for banned, why in ((r"\bwrite_text\b", "write_text"), (r"open\([^)]*['\"]w['\"]", "open(..., 'w')"),
+                            (r"\bos\.(replace|remove|rename)\b", "os.replace/remove/rename"),
+                            (r"\bshutil\.", "shutil")):
+            check(re.search(banned, src) is None,
+                  f"orchestrate: mango_sched.py must REPORT, never write — it may not call {why}")
+        calls = re.findall(r"git\(\s*\w+\s*,\s*\"([a-z-]+)\"(?:\s*,\s*\"([a-z-]+)\")?", src)
+        check(bool(calls), "orchestrate: cannot find mango_sched.py's git calls")
+        for sub, arg in calls:
+            ok = sub in ("rev-parse", "merge-base", "diff") or (sub == "worktree" and arg == "list")
+            check(ok, f"orchestrate: mango_sched.py runs `git {sub} {arg}`, which is not a read — the scheduler "
+                      "reports; the skill performs every action")
+        check("UNKNOWN conflicts with every other writer" in src,
+              "orchestrate: an unknown change list must conflict with every writer, never count as disjoint")
+    runner = plugin / "agents" / "ticket-runner.md"
+    if check(runner.exists(), "orchestrate: agents/ticket-runner.md is missing"):
+        body = runner.read_text(encoding="utf-8")
+        for pat, why in ((r"/mango:autorun", "it runs the unchanged autorun"),
+                         (r"ask the user anything", "it never asks the user"),
+                         (r"merge, force-push", "it never merges or force-pushes"),
+                         (r"Every shell command starts with `cd <WORKTREE> &&`", "the per-command worktree cd"),
+                         (r"another ticket's worktree", "it never touches another worktree"),
+                         (r"Never return while an agent you dispatched is still running",
+                          "it waits for its background seats before returning"),
+                         (r"RUNNER: <KEY> \| <plan\|build> \|", "its single return line")):
+            check(re.search(pat, body) is not None, f"orchestrate: ticket-runner.md must carry {why}")
+        check("ticket-runner" not in CRITIC_AGENTS, "orchestrate: ticket-runner is a worker, not a critic")
 
 
 def validate_doc_consistency():
@@ -3841,6 +3888,7 @@ def main():
     validate_delegation_agents()
     validate_spec_reviewer()
     validate_maturity_count()
+    validate_orchestrate()
     validate_doc_consistency()
 
     print(f"mango validate: {checks} checks run, {len(failures)} failed.")

@@ -36,6 +36,18 @@ operator pre-authorised at handover.
 /mango:autorun <KEY> --no-challenger    # the ticket-blind challenger is waived; DISCLOSURE says so first
 ```
 
+### Under `/mango:orchestrate`
+
+A `ticket-runner` runs this skill for one ticket in its own worktree, adding:
+
+- `--until g2` — stop once Gate 2 closes and the contract is bound; push nothing.
+- `--resume` — continue from the first phase `Session status` has not cleared, reusing the contract; a
+  `--base` other than the contract's → Steps 0–1 again before `execute`.
+- `--base <branch>` — the branch to cut from and the PR's target; every default-branch reference here,
+  `check_lines.py --base` included, reads as it.
+- `--defer <glob,…>` — never edit a match; write the change as a ```` ```deferred <path> ```` block under
+  the doc's `## Phase 5`, which review and finalise count as that file's change.
+
 ### Handover authorisation (required — take it before anything else)
 
 `autorun` performs two outward actions with nobody awake: **push the feature branch** and **open the
@@ -215,6 +227,11 @@ it honestly could.
 - a gate still red after three honest attempts.
 
 On any of these: finish every unaffected part, write `RECONCILE` and `DISCLOSURE`, and stop.
+
+**Every stop writes one `PARK:` line** as `Session status` → **Blocked on:**
+`PARK: <reason> | <n> open item(s) | at <UTC>` — reason `want-decision`, `permission`, `conflict`,
+`env-fault`, `budget`, `gate-red`, `stall` or `privacy`; `<n>` the items a human must settle; `<UTC>`
+from `date -u +%Y-%m-%dT%H:%MZ`. A run that reaches its PR leaves it empty.
 
 ## Step 3 — the two review-seat flags
 

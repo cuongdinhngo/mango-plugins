@@ -5,6 +5,84 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.25.0] — 2026-11-28
+
+**The fleet runner (Track O, Experimental): several tickets in one unattended session.** Each ticket
+runs `autorun`, unchanged, in its own git worktree and its own context; a read-only scheduler decides
+what builds together; a ticket that needs a human parks and frees its slot. It never merges.
+
+- **Why.** One field project ran about 85% of 119 tickets through `autorun` in batches of 5–8, one after
+  another. Three stops (a Gate 1 wait of 6h50m, one unanswered question of 4h35m, an API outage of 2h50m)
+  took about a third of roughly 42 hours of run time, and one question froze every ticket behind it.
+  Shared bookkeeping files made 98.6% of consecutive ticket pairs conflict; without them 43% had no
+  overlapping file. 41 tickets were stacked on each other's branches by hand. Aggregate figures only.
+- **Added (skill): `/mango:orchestrate <KEY…>`**, with `--plan-only`, `inbox` and `resume`. One handover
+  authorisation for the batch names exactly: push each ticket's own branch, open each ticket's PR, push
+  one bookkeeping branch and open its PR. Each tick runs the scheduler and acts only on its `SCHED:`
+  lines. A parked ticket's questions wait for `inbox`, asked at most four at a time and recorded in that
+  ticket's own working doc. At the end of the fleet, one collector PR applies every ticket's deferred
+  bookkeeping, merged last, and `MERGE ORDER` is printed. `resume` checks each open PR against the new
+  default branch in a throwaway worktree (conflict → park; tests red → park) and pushes nothing; it then
+  removes clean worktrees of merged tickets. The fleet ends with one `FLEET ROW:` line of counts only
+  (tickets, PRs, parks by reason, minutes, runner tokens) — the shape a real project may share as
+  feedback without its keys, paths or names. How-to: `docs/howto/run-a-fleet.md`.
+- **Added (agent): `ticket-runner`** — runs `/mango:autorun` for one ticket through the Skill tool, every
+  shell command prefixed with `cd <worktree> &&`, and returns one `RUNNER:` line. It never asks the user,
+  never merges or force-pushes, and never touches another worktree.
+- **Added (script): `scripts/mango_sched.py`** — `plan`, `explain`, `order`, `waves`, `recheck`,
+  `collect`. Stdlib, offline, report-never-rewrite; its only git calls are reads (`validate.py` checks
+  it). State is derived from the PR snapshot, the `PARK:` line, the runners in flight, `Gate 2 status`,
+  the Gate-2 change list and the worktrees — no state file, no lock file. Build admission: dependencies
+  must have a PR; a shared substantive file or `serial_class` with a writer → stack on it when it has an
+  open PR, else wait; K caps the builds (default 2). A change-list row that names no path makes the
+  ticket's file set **unknown**, and unknown never builds beside another writer.
+- **Added (counted line): `PARK:`**, parsed by `check_lines.py`; never required. `autorun` writes it as
+  `Session status` → **Blocked on:** on every stop.
+- **Changed (`autorun`):** `--until g2`, `--resume`, `--base <branch>` and `--defer <globs>` for the
+  runner, and the `PARK:` line on every stop. A single `autorun` behaves as before apart from that line.
+  `autorun` 3568 → 3737 words (ledger raised): the four arguments and the line are what the runner
+  invokes, and no existing sentence covers them.
+- **Decided, not added:** no `assume-and-disclose` policy — a want-decision parks, as `j > 0` already
+  requires. No delta challenger: a substantive change on the default branch is listed for a re-review.
+  `finalise`'s stale-review guard is unchanged, so `resume` pushes nothing to an open PR. No routing by
+  ticket size. No fleet file and no fragments directory: the working doc carries the park and the
+  deferred blocks.
+- **Host spike:** `docs/spikes/orchestrate-host.md`, on Claude Code 2.1.332, with a reproducible
+  throwaway plugin. A plugin agent can run a plugin skill and dispatch its own subagent; it has no
+  `AskUserQuestion`; `cd` does not persist between its Bash calls. A background agent's permission
+  prompt waits in the main session and holds only that agent (docs).
+- **Replay (local, aggregate only):** on three ranges of the field project's tickets, a unit-time model
+  of these rules gives ×1.64–1.86 at K = 2 and ×2.08–2.60 at K = 3. Hence K = 2 by default: a field run
+  of three agents ran out of memory, and the human's merge cadence caps what follows the PR.
+- **Config:** optional `orchestrate` block (`k_build`, `k_plan`, `mergeable_globs`, `deferred_files`,
+  `serial_classes`, `worktree_dir`, `worktree_setup`, `env_include`, `max_stack_depth`). `lessons_path` is
+  always deferred.
+- **Tests:** 22 envelope tests for the scheduler and `PARK:`, including a property test over 400
+  random fleets (no two writers sharing a substantive file or class are active together; unknown never
+  admitted beside a writer; the cap holds) that asserts it exercised every verb. It found two defects
+  before release: a ticket built before its dependency had a PR, and a ticket stacked on its own
+  dependent; both fixed.
+- **Fleet e2e (manual, on the golden e2e sample with its `gh` double; two disjoint tickets):** the first
+  run (751 s, $8.40) opened PROJ-902's PR and the collector PR, merged nothing and left `main` untouched,
+  but found three defects, all fixed before release: (1) the change-list reader ran on into the next
+  table, so a ticket with a clean list read as unknown and was stacked for no reason (regression test
+  added); (2) a runner returned while its background review seats were still running, and the ticket
+  parked as a stall — the runner now waits for every agent it dispatched; (3) `proof.py` did not read a
+  `**Proving test:**` label with the colon inside the bold (pre-existing; test added). `PARK:`'s time now
+  comes from `date -u`, not from the model. The second run, after the fixes (10 min, $7.76): both
+  tickets built side by side, two ticket PRs and the collector PR opened, nothing parked, nothing
+  merged, `main` untouched, and `FLEET ROW: tickets=2 pr=2 parked=0 failed=0 … deferred_blocks=1`. It
+  left the bookkeeping worktree for a manual removal; `resume` now removes it once its PR is merged.
+- **Smoke guard:** new fixture `orchestrate-park-not-block` (six decision lines, two absent controls);
+  `refine-want-unattended-stops` gains a fifth question asserting the `PARK:` line. 15 new dispatch-free
+  self-tests; one was vacuous on the first run (its wrong transcript also named the admitted ticket) and
+  was fixed before any dispatch.
+- **Size:** the full-run words are unchanged at 34,447 — nothing here loads in a `solve` run.
+  `orchestrate` 1,450 words, `ticket-runner` 422. `maturity.md` 979 → 1036 for the Experimental entry;
+  `tests/eval/README.md` 133 → 134 lines for the fixture row.
+- **Not yet shown:** no real fleet has run. Track O's next phase is three real fleets recorded as
+  aggregate rows.
+
 ## [1.24.0] — 2026-11-10
 
 **The spec track (Track S, Experimental): three advisory skills before a ticket exists.** A spec is
