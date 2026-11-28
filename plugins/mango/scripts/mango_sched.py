@@ -195,6 +195,12 @@ def change_list(doc):
     return sorted(paths), None
 
 
+def path_key(path):
+    """One spelling per directory: Windows' short 8.3 names, `/` vs `\\` and letter case all differ
+    between a temp path and what `git worktree list` prints."""
+    return os.path.normcase(os.path.realpath(path))
+
+
 def worktrees(repo):
     code, out = git(repo, "worktree", "list", "--porcelain")
     if code != 0:
@@ -203,7 +209,7 @@ def worktrees(repo):
     for line in out.splitlines() + [""]:
         if not line.strip():
             if cur.get("worktree"):
-                trees[os.path.normpath(cur["worktree"])] = cur.get("branch", "").replace("refs/heads/", "")
+                trees[path_key(cur["worktree"])] = cur.get("branch", "").replace("refs/heads/", "")
             cur = {}
             continue
         k, _, v = line.partition(" ")
@@ -231,7 +237,7 @@ def observe(repo, keys, prs, running, overrides):
     tickets = {}
     for key in keys:
         root = os.path.join(wt_dir, key)
-        has_wt = os.path.normpath(root) in trees
+        has_wt = path_key(root) in trees
         base_root = root if has_wt else repo
         tfile = ticket_file(base_root, cfg["tickets_dir"], key) or ticket_file(repo, cfg["tickets_dir"], key)
         if tfile is None:
@@ -243,7 +249,7 @@ def observe(repo, keys, prs, running, overrides):
         sep_doc = os.path.join(base_root, cfg["work_dir"], f"{key}.work.md")
         doc = read_text(sep_doc)
         doc = working_doc(doc if doc is not None else (ttext if MANGO_SEPARATOR in ttext else ""))
-        branch = trees.get(os.path.normpath(root), "") if has_wt else ""
+        branch = trees.get(path_key(root), "") if has_wt else ""
         pr = next((p for p in pr_list if branch and p.get("headRefName") == branch), None) or \
             next((p for p in pr_list if re.search(rf"(^|[/_-]){re.escape(key)}([_-]|$)", p.get("headRefName", ""))), None)
         paths, why = change_list(doc) if doc else (None, "no working doc")

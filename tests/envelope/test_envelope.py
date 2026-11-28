@@ -2529,6 +2529,21 @@ class TestSchedPlan(unittest.TestCase):
         out, _ = r.run("plan", prs=[{"number": 3, "state": "MERGED", "headRefName": "feat/PROJ-1-x"}])
         self.assertIn("DONE | pr #3 merged | cleanup worktree", sched_line(out, "PROJ-1"))
 
+    def test_a_worktree_is_found_whatever_spelling_the_repo_path_has(self):
+        # Windows hands tempfile a short 8.3 path while git prints the long one; a symlink reproduces the
+        # same mismatch on every platform that can create one.
+        r = SchedRepo(self, {"PROJ-1": []})
+        r.plan_doc("PROJ-1", ["a.py"])
+        alias = Path(tempfile.mkdtemp(), "alias")
+        self.addCleanup(shutil.rmtree, alias.parent, True)
+        try:
+            os.symlink(r.dir, alias, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this platform cannot create a directory symlink")
+        r.dir = str(alias)
+        out, _ = r.run("plan")
+        self.assertIn("ADMIT | build", sched_line(out, "PROJ-1"))
+
     def test_plan_is_deterministic(self):
         r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": ["PROJ-1"]})
         r.plan_doc("PROJ-1", ["a.py"])

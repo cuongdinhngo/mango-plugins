@@ -57,11 +57,13 @@ what builds together; a ticket that needs a human parks and frees its slot. It n
 - **Config:** optional `orchestrate` block (`k_build`, `k_plan`, `mergeable_globs`, `deferred_files`,
   `serial_classes`, `worktree_dir`, `worktree_setup`, `env_include`, `max_stack_depth`). `lessons_path` is
   always deferred.
-- **Tests:** 22 envelope tests for the scheduler and `PARK:`, including a property test over 400
+- **Tests:** 23 envelope tests for the scheduler and `PARK:`, including a property test over 400
   random fleets (no two writers sharing a substantive file or class are active together; unknown never
   admitted beside a writer; the cap holds) that asserts it exercised every verb. It found two defects
   before release: a ticket built before its dependency had a PR, and a ticket stacked on its own
-  dependent; both fixed.
+  dependent; both fixed. CI on Windows then found worktrees undetected (the temp path's short 8.3 name
+  vs the long path `git worktree list` prints); paths are now compared by `realpath` and case, with a
+  symlink test that reproduces the mismatch on every platform.
 - **Fleet e2e (manual, on the golden e2e sample with its `gh` double; two disjoint tickets):** the first
   run (751 s, $8.40) opened PROJ-902's PR and the collector PR, merged nothing and left `main` untouched,
   but found three defects, all fixed before release: (1) the change-list reader ran on into the next
