@@ -35,6 +35,12 @@ proxy — with one part of the condition set now settled and removed: the forced
 was measured inert across three runs and is retired. Its safety boundaries are not Experimental — no gate is removed, the review seat is never degraded
 away, and there is no auto-merge.
 
+The **fleet runner** (`/mango:orchestrate`, 1.25.0) is marked **Experimental** and has **not yet run on a
+real project**. What exists: the scheduler's unit and property tests, a smoke fixture, and a manual run of
+two tickets on the golden e2e sample, where the first run found three defects and the second opened both
+PRs and the collector PR with nothing parked and nothing merged (`CHANGELOG.md`, 1.25.0). Its safety
+boundaries are not Experimental — it never merges, a want-decision parks, a conflict parks.
+
 The **counted-line checker** (`scripts/check_lines.py`, 1.13.0): that the harness
 parses a counted line rather than its author reading it is settled and is the point; **Experimental** is
 the grammar registry's tolerance boundary — which spellings are inflection and which are a paraphrase.

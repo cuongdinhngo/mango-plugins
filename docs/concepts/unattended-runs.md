@@ -1,8 +1,9 @@
-# Unattended runs — `/mango:autorun`
+# Unattended runs — `/mango:autorun` and `/mango:orchestrate`
 
 > **In 30 seconds.** `autorun` runs the same phases as `solve` and closes each gate from the artifacts
 > they emit, stopping at the PR: five waits for a human become one, the merge. It writes a `RUN
-> CONTRACT`, a harness-run `RECONCILE` and a `DISCLOSURE` list. **Status:** Experimental — see [`principles/maturity.md`](../../plugins/mango/principles/maturity.md).
+> CONTRACT`, a harness-run `RECONCILE` and a `DISCLOSURE` list. `orchestrate` runs a batch of tickets
+> that way, one worktree each ([below](#several-tickets--mangoorchestrate)). **Status:** Experimental — see [`principles/maturity.md`](../../plugins/mango/principles/maturity.md).
 
 ## How a night goes
 

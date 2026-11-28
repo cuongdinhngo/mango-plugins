@@ -78,10 +78,19 @@ a **Gate 0** for an ambiguous ticket. Execute flows into review, which stops onl
 
 **Epics** take the epic path: `breakdown` into tickets, approved by you before any executes. **Run it:**
 `/mango:solve <KEY>`, any phase directly, or `/mango:quick <KEY>` for the lite lane; unattended with
-`/mango:autorun` — no gate removed, no auto-merge — or a batch with `/mango:orchestrate`, each ticket in
-its own worktree ([details](./docs/concepts/unattended-runs.md)).
+`/mango:autorun` — no gate removed, no auto-merge ([details](./docs/concepts/unattended-runs.md)).
 Beyond the lifecycle: `init` · `doctor` · `codify` · `promote` · `version-check` · `budget`, the one-shot
 `challenge`, and opt-in maps `sitemap` and `db-map` — the [plugin README](./plugins/mango/README.md) has what each produces.
+
+## Run a batch overnight
+
+Hand over several tickets at once: each runs the full gated lifecycle in its own git worktree, two building at a time. A
+ticket that needs your decision **parks** instead of stalling the night; you answer one inbox and merge in the printed order.
+```
+/mango:orchestrate PROJ-21 PROJ-22 PROJ-23 --plan-only   # preview what runs together, and why
+/mango:orchestrate PROJ-21 PROJ-22 PROJ-23               # run; in the morning: inbox, merge, resume
+```
+Experimental, never merges — [how to run a fleet](./docs/howto/run-a-fleet.md).
 
 ## With your host's commands
 
