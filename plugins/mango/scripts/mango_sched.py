@@ -69,7 +69,7 @@ def git(repo, *args, check=False):
 def load_config(repo):
     path = os.path.join(repo, ".harness.json")
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             cfg = json.load(fh)
     except (OSError, ValueError):
         cfg = {}
@@ -102,7 +102,7 @@ def ticket_file(root, tickets_dir, key):
 
 def read_text(path):
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             return fh.read()
     except OSError:
         return None
@@ -133,6 +133,12 @@ def frontmatter(text):
     return out
 
 
+def repo_path(path):
+    """A repo-relative path in git's spelling on every OS: `/` separators, no leading `./`."""
+    path = path.strip().replace("\\", "/")
+    return path[2:] if path.startswith("./") else path
+
+
 def as_list(val):
     if val is None:
         return []
@@ -160,7 +166,7 @@ def gate2_cleared(doc):
     return re.search(r"Gate 2 status:\**\s*cleared\b", doc) is not None
 
 
-PATH_TOKEN = re.compile(r"`([^`\s]+)`|([\w.@-]+(?:/[\w.@*-]+)+|[\w@-]+\.[A-Za-z0-9]{1,6})(?![\w/])")
+PATH_TOKEN = re.compile(r"`([^`\n]+)`|([\w.@-]+(?:[/\\][\w.@*-]+)+|[\w@-]+\.[A-Za-z0-9]{1,6})(?![\w/\\])")
 
 
 def change_list(doc):
@@ -184,9 +190,9 @@ def change_list(doc):
         cell = cells[col] if col < len(cells) else ""
         found = set()
         for bt, bare in PATH_TOKEN.findall(cell):
-            tok = (bt or bare).strip().rstrip(".,;:")
+            tok = repo_path((bt or bare).strip().rstrip(".,;:"))
             if "/" in tok or re.search(r"\.[A-Za-z0-9]{1,6}$", tok):
-                found.add(tok[2:] if tok.startswith("./") else tok)
+                found.add(tok)
         if not found:
             return None, f"change list row {n} has no path"
         paths |= found
@@ -218,7 +224,9 @@ def worktrees(repo):
 
 
 def matches(path, globs):
-    return any(fnmatch.fnmatch(path, g) or path == g for g in globs)
+    """Case-sensitive on every OS, like git's paths, so one repo state gives one plan everywhere."""
+    path = repo_path(path)
+    return any(fnmatch.fnmatchcase(path, repo_path(g)) for g in globs)
 
 
 # --------------------------------------------------------------------------- snapshot
@@ -257,7 +265,7 @@ def observe(repo, keys, prs, running, overrides):
         cbase = re.search(r"^\s*base:\s*([A-Za-z0-9._/-]+)@[0-9a-f]{7,40}\s*$", contract or "", re.M)
         tickets[key] = {
             "deps": as_list(fm.get("depends_on")), "classes_declared": as_list(fm.get("serial_class")),
-            "touches": as_list(fm.get("touches")), "worktree": has_wt, "branch": branch or None,
+            "touches": [repo_path(t) for t in as_list(fm.get("touches"))], "worktree": has_wt, "branch": branch or None,
             "park": park_of(doc) if doc else None, "gate2": gate2_cleared(doc) if doc else False,
             "reviewed": bool(re.search(r"Reviewed at\s+`?[0-9a-f]{7,40}", doc or "")),
             "paths": paths, "paths_why": why,
@@ -615,8 +623,8 @@ def cmd_recheck(S, repo, default):
         if code != 0:
             print(f"RECHECK: {k} | not-checkable | no merge base with {main_ref}")
             continue
-        _, moved = git(repo, "diff", "--name-only", mb.strip(), main_ref)
-        moved = {p for p in moved.split() if p}
+        _, moved = git(repo, "-c", "core.quotepath=off", "diff", "--name-only", "-z", mb.strip(), main_ref)
+        moved = {p for p in moved.split("\0") if p}
         if not moved:
             print(f"RECHECK: {k} | current | {main_ref} has not moved")
             continue

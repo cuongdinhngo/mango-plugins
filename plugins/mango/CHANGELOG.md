@@ -40,7 +40,7 @@ what builds together; a ticket that needs a human parks and frees its slot. It n
   `Session status` → **Blocked on:** on every stop.
 - **Changed (`autorun`):** `--until g2`, `--resume`, `--base <branch>` and `--defer <globs>` for the
   runner, and the `PARK:` line on every stop. A single `autorun` behaves as before apart from that line.
-  `autorun` 3568 → 3737 words (ledger raised): the four arguments and the line are what the runner
+  `autorun` 3568 → 3739 words (ledger raised): the four arguments and the line are what the runner
   invokes, and no existing sentence covers them.
 - **Decided, not added:** no `assume-and-disclose` policy — a want-decision parks, as `j > 0` already
   requires. No delta challenger: a substantive change on the default branch is listed for a re-review.
@@ -54,10 +54,19 @@ what builds together; a ticket that needs a human parks and frees its slot. It n
 - **Replay (local, aggregate only):** on three ranges of the field project's tickets, a unit-time model
   of these rules gives ×1.64–1.86 at K = 2 and ×2.08–2.60 at K = 3. Hence K = 2 by default: a field run
   of three agents ran out of memory, and the human's merge cadence caps what follows the PR.
+- **Windows, macOS and Linux:** the scheduler reads every path in git's spelling (`src\\a.py` in a change
+  list is `src/a.py`, so it still conflicts with its slash spelling instead of reading as disjoint),
+  matches globs case-sensitively on every OS so one repo state gives one plan everywhere, compares
+  worktree paths by `realpath` and case (Windows short 8.3 names, macOS `/var` → `/private/var`), reads
+  a ticket saved with a byte-order mark, and reads `git diff` NUL-separated and unquoted, so a path with
+  a space or a non-ASCII name survives. The skill runs shell steps in the host's Bash (Git Bash on
+  Windows) and falls back to `py -3` / `python`; the runner names the PowerShell prefix; `PARK:`'s time
+  names the PowerShell clock; the inbox uses the host's question UI or numbered questions in chat. CI
+  gains an `envelope-macos` job beside Linux and Windows.
 - **Config:** optional `orchestrate` block (`k_build`, `k_plan`, `mergeable_globs`, `deferred_files`,
   `serial_classes`, `worktree_dir`, `worktree_setup`, `env_include`, `max_stack_depth`). `lessons_path` is
   always deferred.
-- **Tests:** 23 envelope tests for the scheduler and `PARK:`, including a property test over 400
+- **Tests:** 28 envelope tests for the scheduler and `PARK:`, including a property test over 400
   random fleets (no two writers sharing a substantive file or class are active together; unknown never
   admitted beside a writer; the cap holds) that asserts it exercised every verb. It found two defects
   before release: a ticket built before its dependency had a PR, and a ticket stacked on its own
@@ -80,7 +89,7 @@ what builds together; a ticket that needs a human parks and frees its slot. It n
   self-tests; one was vacuous on the first run (its wrong transcript also named the admitted ticket) and
   was fixed before any dispatch.
 - **Size:** the full-run words are unchanged at 34,447 — nothing here loads in a `solve` run.
-  `orchestrate` 1,450 words, `ticket-runner` 422. `maturity.md` 979 → 1036 for the Experimental entry;
+  `orchestrate` 1,506 words, `ticket-runner` 449. `maturity.md` 979 → 1036 for the Experimental entry;
   `tests/eval/README.md` 133 → 134 lines for the fixture row.
 - **Not yet shown:** no real fleet has run. Track O's next phase is three real fleets recorded as
   aggregate rows.

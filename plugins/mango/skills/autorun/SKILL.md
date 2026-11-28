@@ -231,7 +231,7 @@ On any of these: finish every unaffected part, write `RECONCILE` and `DISCLOSURE
 **Every stop writes one `PARK:` line** as `Session status` → **Blocked on:**
 `PARK: <reason> | <n> open item(s) | at <UTC>` — reason `want-decision`, `permission`, `conflict`,
 `env-fault`, `budget`, `gate-red`, `stall` or `privacy`; `<n>` the items a human must settle; `<UTC>`
-from `date -u +%Y-%m-%dT%H:%MZ`. A run that reaches its PR leaves it empty.
+from `date -u +%Y-%m-%dT%H:%MZ` (PowerShell: `(Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mmZ')`). A run that reaches its PR leaves it empty.
 
 ## Step 3 — the two review-seat flags
 

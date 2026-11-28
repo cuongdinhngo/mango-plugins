@@ -30,7 +30,7 @@ it that way.
 
 `scripts/validate.py` runs structural checks plus per-skill contract tokens (it fails if a skill loses
 its load-bearing artifact). CI (`.github/workflows/validate.yml`, on every push/PR) runs the same script and the envelope suite on
-Linux, the envelope suite again on Windows with the console at its default code page, then
+Linux, the envelope suite again on Windows with the console at its default code page and on macOS, then
 `claude plugin validate ./plugins/mango --strict` and `claude plugin validate . --strict` as a
 **best-effort, non-blocking** step.
 

@@ -17,7 +17,7 @@ project's `.harness.json`, so nothing here may assume a stack, a tracker, or a l
 | | command | when |
 |---|---|---|
 | Cheap, always-on contract guard | `python3 scripts/validate.py` | after **every** edit; must print `OK` and be green before any push (CI runs it on push/PR) |
-| Harness script suite | `python3 tests/envelope/test_envelope.py` | after touching `plugins/mango/scripts/`; deterministic, free, no dispatch (CI runs it on push/PR on Linux **and** on Windows at the default console code page; the smoke guard runs it too) |
+| Harness script suite | `python3 tests/envelope/test_envelope.py` | after touching `plugins/mango/scripts/`; deterministic, free, no dispatch (CI runs it on push/PR on Linux, on Windows at the default console code page, **and** on macOS; the smoke guard runs it too) |
 | Per-skill smoke guard (costs tokens) | `bash tests/eval/run.sh --only '^(<fixture>\|…)$'` | on an edit under `skills/`, `agents/`, `principles/` or `templates/`: the fixtures mapped to the edited skill in `FIXTURE_SKILLS`, before merge. Anchor the selector |
 | Whole guard (optional) | `bash tests/eval/run.sh` | all fifteen fixtures, ~15 dispatches — at a milestone |
 

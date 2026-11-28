@@ -31,6 +31,8 @@ are the verdict** — quote its lines, never restate them, never act on a ticket
 - Every ticket needs a local ticket file with a `depends_on` frontmatter key (`[]` is fine). The script
   refuses (exit 2) a missing key, an unknown dependency or a cycle: print its line and stop.
 - One ticket, or a fleet where every ticket depends on the one before → say so and use `autorun`.
+- **Any OS.** Run shell steps in the host's Bash (Git Bash on Windows) with `/` in paths; call scripts
+  with `python3`, or `py -3` / `python` where `python3` is missing or is the Windows Store stub.
 - `.worktrees/` (or `orchestrate.worktree_dir`) must be git-ignored; if it is not, ask the human to add
   it and stop. Never edit `.gitignore` yourself.
 
@@ -114,7 +116,8 @@ When no runner is in flight and the plan has no `ADMIT` or `RESUME`:
 ## `inbox`
 
 For each ticket the plan shows `PARKED`, read its doc's `PARK:` line and the open items it counts (the
-Clarifications rows for human decision, or the stop `autorun` reported). Ask with `AskUserQuestion`, at
+Clarifications rows for human decision, or the stop `autorun` reported). Ask with the host's typed
+question UI if it has one (on Claude Code, `AskUserQuestion`), else as numbered questions in chat — at
 most four questions per call, grouped by ticket, the open question verbatim.
 
 - Record each answer **in that ticket's own working doc** — the copy inside its worktree

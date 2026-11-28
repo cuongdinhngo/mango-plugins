@@ -96,7 +96,8 @@ SKILL_CONTRACTS = {
                 r"--until g2", r"--resume", r"--base <branch>", r"--defer", r"Every stop writes one `PARK:` line"],
     "orchestrate": [r"mango_sched\.py", r"ticket-runner", r"exit status", r"No merge, ever",
                     r"never assumed", r"Silence never approves", r"Never resolve a code conflict",
-                    r"Nothing is pushed", r"AskUserQuestion", r"at\s+most four", r"handover", r"worktree",
+                    r"Nothing is pushed", r"typed\s+question UI if it has one", r"numbered questions in chat",
+                    r"at\s+most four", r"Git Bash on Windows", r"py -3", r"handover", r"worktree",
                     r"--plan-only", r"collect", r"recheck", r"status --porcelain", r"in the background",
                     r"One ticket's answer never closes another's", r"No gate is added or removed",
                     r"FLEET ROW: tickets=", r"counts only, never a key, path or name"],
@@ -3735,7 +3736,8 @@ def validate_orchestrate():
                             (r"\bshutil\.", "shutil")):
             check(re.search(banned, src) is None,
                   f"orchestrate: mango_sched.py must REPORT, never write — it may not call {why}")
-        calls = re.findall(r"git\(\s*\w+\s*,\s*\"([a-z-]+)\"(?:\s*,\s*\"([a-z-]+)\")?", src)
+        # A leading `-c <key=value>` pair sets one config value for that call; the subcommand follows it.
+        calls = re.findall(r"git\(\s*\w+\s*,\s*(?:\"-c\"\s*,\s*\"[^\"]+\"\s*,\s*)?\"([a-z-]+)\"(?:\s*,\s*\"([a-z-]+)\")?", src)
         check(bool(calls), "orchestrate: cannot find mango_sched.py's git calls")
         for sub, arg in calls:
             ok = sub in ("rev-parse", "merge-base", "diff") or (sub == "worktree" and arg == "list")
@@ -3751,6 +3753,8 @@ def validate_orchestrate():
                          (r"merge, force-push", "it never merges or force-pushes"),
                          (r"Every shell command starts with `cd <WORKTREE> &&`", "the per-command worktree cd"),
                          (r"another ticket's worktree", "it never touches another worktree"),
+                         (r"Set-Location <WORKTREE>;", "the PowerShell form of the worktree prefix"),
+                         (r"py -3", "the Windows interpreter fallback"),
                          (r"Never return while an agent you dispatched is still running",
                           "it waits for its background seats before returning"),
                          (r"RUNNER: <KEY> \| <plan\|build> \|", "its single return line")):

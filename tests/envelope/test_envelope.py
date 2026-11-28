@@ -2427,6 +2427,15 @@ class TestSchedChangeList(unittest.TestCase):
             "- **Gate 2 status:**")
         self.assertEqual(ms.change_list(doc), (["src/a.py"], None))
 
+    def test_a_windows_path_is_read_in_git_spelling(self):
+        paths, _ = ms.change_list(sched_doc("PROJ-1", ["`src\\store.py`", ".\\docs\\a.md"]))
+        self.assertEqual(paths, ["docs/a.md", "src/store.py"])
+
+    def test_globs_match_case_sensitively_on_every_os(self):
+        self.assertTrue(ms.matches("docs/guide.md", ["docs/*.md"]))
+        self.assertTrue(ms.matches("docs\\guide.md", ["docs/*.md"]))
+        self.assertFalse(ms.matches("Docs/guide.md", ["docs/*.md"]), "git paths are case-sensitive")
+
     def test_park_is_read_only_from_session_status(self):
         doc = sched_doc("PROJ-1", ["a.py"], park="`PARK: want-decision | 2 open items | at 2026-11-28T03:10Z`")
         self.assertEqual(ms.park_of(doc)["reason"], "want-decision")
@@ -2543,6 +2552,33 @@ class TestSchedPlan(unittest.TestCase):
         r.dir = str(alias)
         out, _ = r.run("plan")
         self.assertIn("ADMIT | build", sched_line(out, "PROJ-1"))
+
+    def test_a_ticket_file_saved_with_a_byte_order_mark_is_read(self):
+        r = SchedRepo(self, {"PROJ-1": []})
+        tf = Path(r.dir, "docs", "tickets", "PROJ-1.md")
+        tf.write_bytes(b"\xef\xbb\xbf" + tf.read_bytes())
+        out, code = r.run("plan")
+        self.assertEqual(code, 0, out)
+        self.assertIn("ADMIT | plan", sched_line(out, "PROJ-1"))
+
+    def test_a_backslash_path_still_conflicts_with_its_slash_spelling(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["src/store.py"])
+        r.plan_doc("PROJ-2", ["`src\\store.py`"])
+        out, _ = r.run("plan", "--running", "PROJ-1=build")
+        self.assertIn("WAIT | shared src/store.py with PROJ-1", sched_line(out, "PROJ-2"))
+
+    def test_recheck_reads_paths_with_spaces_and_non_ascii_names(self):
+        r = SchedRepo(self, {"PROJ-1": []})
+        r.plan_doc("PROJ-1", ["`docs/my notes.md`", "`src/café.py`"], branch="feat/PROJ-1-x")
+        for name in ("docs/my notes.md", "src/café.py"):
+            Path(r.dir, name).parent.mkdir(parents=True, exist_ok=True)
+            Path(r.dir, name).write_text("main moved\n", encoding="utf-8")
+        git(r.dir, "add", "-A")
+        git(r.dir, "commit", "-q", "-m", "main moves")
+        out, code = r.run("recheck", prs=[{"number": 4, "state": "OPEN", "headRefName": "feat/PROJ-1-x"}])
+        self.assertEqual(code, 0, out)
+        self.assertIn("RECHECK: PROJ-1 | substantive | docs/my notes.md, src/café.py", out)
 
     def test_plan_is_deterministic(self):
         r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": ["PROJ-1"]})

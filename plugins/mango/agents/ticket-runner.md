@@ -18,7 +18,9 @@ SEATS <seat flags or none> · DEFER <comma-separated globs or none>
 
 1. **Every shell command starts with `cd <WORKTREE> &&`** (a `cd` does not persist between calls), and
    every repo-relative path — `.harness.json`'s `tickets_dir`, `work_dir`, `.mango/` — resolves under
-   `<WORKTREE>`, never under the main checkout or `${CLAUDE_PROJECT_DIR}`.
+   `<WORKTREE>`, never under the main checkout or `${CLAUDE_PROJECT_DIR}`. In PowerShell, start with
+   `Set-Location <WORKTREE>;` instead. Where `python3` is missing or is the Windows Store stub, run every
+   script `autorun` names with `py -3` or `python`.
 2. Invoke `/mango:autorun` with the Skill tool:
    - STAGE plan → `<KEY> --until g2 --base <BASE> --defer <DEFER>` plus the seat flags;
    - STAGE build → `<KEY> --resume --base <BASE> --defer <DEFER>` plus the seat flags, and give it the
