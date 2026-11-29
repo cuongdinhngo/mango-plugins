@@ -1,0 +1,61 @@
+# How to run a batch of tickets overnight
+
+> **In 30 seconds.** For whoever hands mango several tickets for one unattended session. After these
+> steps each ticket has a PR or a parked question, and you have one merge order and one inbox.
+> Takes about 15 minutes before the night. Needs: a project that already passes `/mango:doctor`
+> ([set up a project](./set-up-a-project.md)), local ticket files, and your PR host's CLI.
+
+## Steps
+1. **Give every ticket a `depends_on` key** in its frontmatter (`[]` when it depends on nothing).
+   Optionally add `touches: [paths]` so the preview can estimate overlap before design.
+   ```
+   ---
+   depends_on: [PROJ-21]
+   ---
+   ```
+2. **Ignore the worktree folder.** Add `.worktrees/` to `.gitignore` and commit it.
+3. **Declare the shared files** in `.harness.json` → `orchestrate`: bookkeeping every ticket edits
+   (ledger, backlog, changelog) in `deferred_files`; prose two tickets may both touch in
+   `mergeable_globs`; a version bump or schema change in `serial_classes`. Add `worktree_setup` (e.g. a
+   dependency install) and `env_include` (e.g. `.env`) when a fresh checkout cannot run the tests.
+4. **Preview the batch.** Nothing is created or run:
+   ```
+   /mango:orchestrate PROJ-21 PROJ-22 PROJ-23 PROJ-24 --plan-only
+   ```
+   You should see: `WAVE` lines, then a `FLEET:` line and one `SCHED:` line per ticket with its reason.
+5. **Pre-approve what the night needs** (`git`, `python3`, your test command, your PR host's CLI) in
+   your permission settings. A prompt nobody answers holds that ticket until morning; the rest continue.
+6. **Hand it over.**
+   ```
+   /mango:orchestrate PROJ-21 PROJ-22 PROJ-23 PROJ-24
+   ```
+   Give the one authorisation it asks for: push each ticket's own branch, open each ticket's PR, push
+   one bookkeeping branch and open its PR. Leave the session open.
+7. **In the morning, answer the inbox**, then merge in the printed `MERGE ORDER`:
+   ```
+   /mango:orchestrate inbox PROJ-21 PROJ-22 PROJ-23 PROJ-24
+   ```
+8. **After merging, resume.** It re-checks the open PRs against the new default branch, removes clean
+   worktrees, and starts the tickets that were waiting on what you merged:
+   ```
+   /mango:orchestrate resume PROJ-21 PROJ-22 PROJ-23 PROJ-24
+   ```
+
+## Check it worked
+The last `FLEET:` line reads `parked 0` and every ticket has a PR, or each parked ticket shows its
+reason in `INBOX:`.
+
+## If something goes wrong
+| Symptom | Fix |
+|---|---|
+| `REFUSED — … no depends_on` | Add the key (step 1); `[]` is fine. |
+| Every ticket shows `WAIT \| own change list unknown` | The design's change list has a row with no file path. Name the files in the `File/area` column. |
+| Every pair conflicts on the same file | It is shared bookkeeping: add it to `deferred_files` (step 3). |
+| A ticket parked with `env-fault` | The worktree cannot run the tests: set `worktree_setup` / `env_include`. |
+| `RECHECK: … substantive` after a merge | Re-run review on that ticket before merging it. |
+
+To report how a night went, share the `FLEET ROW:` line it prints at the end: counts only, no ticket
+key, path or name.
+
+## Next
+[Unattended runs](../concepts/unattended-runs.md) explains the scheduler, stacking and the collector.

@@ -603,6 +603,19 @@ GRAMMARS = {
         "waived_by": r"PROOF waived \(verification\.proof\.enabled: false\)",
         "emitter": "review (proof.py)",
     },
+    "PARK": {
+        "canonical": "PARK: <reason> | <n> open item(s) | at <UTC>",
+        "segments": [
+            (r"(?P<reason>want-decision|permission|conflict|env-fault|budget|gate-red|stall|privacy)",
+             "<reason> (want-decision | permission | conflict | env-fault | budget | gate-red | stall | privacy)"),
+            seg("n", r"open " + pl("item"), "<n> open item(s)"),
+            (r"at\s+(?P<at>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z)", "at <UTC> (YYYY-MM-DDTHH:MMZ)"),
+        ],
+        "rules": [(lambda c: c["n"] >= 1, "n = 0 — a park with no open item has nothing for a human to answer")],
+        "gates": [],
+        "required_at": None,          # written only when a run stops; a run that reaches its PR has none
+        "emitter": "autorun",
+    },
     "BRIEF": {
         "canonical": "BRIEF: <g> goal(s) | <n> non-goal(s) | <a> alternative(s) rejected | <d> decision(s) | "
                      "<q> open question(s)",

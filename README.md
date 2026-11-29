@@ -1,6 +1,6 @@
 # mango-plugins
 
-![version](https://img.shields.io/badge/version-1.24.0-blue)
+![version](https://img.shields.io/badge/version-1.25.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 [![validate](https://github.com/cuongdinhngo/mango-plugins/actions/workflows/validate.yml/badge.svg)](https://github.com/cuongdinhngo/mango-plugins/actions/workflows/validate.yml)
 
@@ -82,6 +82,16 @@ a **Gate 0** for an ambiguous ticket. Execute flows into review, which stops onl
 Beyond the lifecycle: `init` · `doctor` · `codify` · `promote` · `version-check` · `budget`, the one-shot
 `challenge`, and opt-in maps `sitemap` and `db-map` — the [plugin README](./plugins/mango/README.md) has what each produces.
 
+## Run a batch overnight
+
+Hand over several tickets at once: each runs the full gated lifecycle in its own git worktree, two building at a time. A
+ticket that needs your decision **parks** instead of stalling the night; you answer one inbox and merge in the printed order.
+```
+/mango:orchestrate PROJ-21 PROJ-22 PROJ-23 --plan-only   # preview what runs together, and why
+/mango:orchestrate PROJ-21 PROJ-22 PROJ-23               # run; in the morning: inbox, merge, resume
+```
+Experimental, never merges — [how to run a fleet](./docs/howto/run-a-fleet.md).
+
 ## With your host's commands
 
 mango does not replace `/plan`, `/code-review`, `/security-review`, `/verify` or `/run`: use them to do
@@ -91,7 +101,7 @@ the work, and mango checks the result against the ticket. Recording their output
 ## Quality gates
 
 Every release passes `validate.py` and the dispatch-free script suites in CI on every push, a
-per-skill smoke guard of 14 fixtures whenever a skill changes, and an on-demand [golden e2e](./tests/e2e/) that drives one ticket end to end through `autorun`.
+per-skill smoke guard of 15 fixtures whenever a skill changes, and an on-demand [golden e2e](./tests/e2e/) that drives one ticket end to end through `autorun`.
 [Gate detail](./docs/MATURITY.md) · [Experimental features](./plugins/mango/principles/maturity.md) · [cost](./docs/COST.md).
 
 ## Update and pin
@@ -102,7 +112,7 @@ Every push to `main` ships; every version bump is tagged `v<version>` with a
 ```
 /plugin marketplace update mango-plugins                    # update to the latest
 /plugin install mango@mango-plugins
-/plugin marketplace add cuongdinhngo/mango-plugins#v1.24.0  # or pin a tag (current shown; any works)
+/plugin marketplace add cuongdinhngo/mango-plugins#v1.25.0  # or pin a tag (current shown; any works)
 ```
 
 ## Contributing and license

@@ -50,3 +50,18 @@ jobs:
 
       - name: Harness script suite (Windows, default console encoding)
         run: python tests/envelope/test_envelope.py
+
+  # Required gate: the same suite on macOS, where the temp directory sits behind a symlink
+  # (/var → /private/var) and git prints the resolved path — the path class the scheduler must survive.
+  envelope-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Harness script suite (macOS)
+        run: python3 tests/envelope/test_envelope.py

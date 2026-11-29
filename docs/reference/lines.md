@@ -18,6 +18,7 @@
 | `FALSIFY` | finalise | finalise | `FALSIFY: <c> candidate(s) checked \| <t> still-true (proceed) \| <f> falsified (BLOCKED) \| <u> not cheaply checkable (BLOCKED)` |
 | `HANDLES` | design | design | `HANDLES: <h> recalled \| <t> traced (command + result) \| <x> does not apply (reason) \| <u> unanswered` |
 | `LEDGER TOTAL` | finalise | finalise | `LEDGER TOTAL: <tokens> · top cost driver: <phase/subagent>` |
+| `PARK` | autorun | conditional | `PARK: <reason> \| <n> open item(s) \| at <UTC>` |
 | `PREMISE` | refine, analysis | refine | `PREMISE: <r> reference(s) checked \| <m> missing \| <a> ambiguous (surfaced, not blocking)` |
 | `PREMISE FALSIFIED` | refine, analysis | conditional | `PREMISE FALSIFIED: <n> referenced-as-existing source(s) missing — <ref> (<ticket line naming it>), …` |
 | `PROMOTE` | promote | conditional | `PROMOTE: <n> class(es) with recurrence >= 2 \| <p> candidate(s) proposed \| <e> already recorded (skipped) \| <b> blocked (reason) \| rules written: 0` |

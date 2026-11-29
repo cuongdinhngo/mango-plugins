@@ -97,7 +97,7 @@ def phase2(text):
 
 def proving_command(text):
     """The first backticked span after the `**Proving test**` label in Phase 2, or None."""
-    m = re.search(r"\*\*Proving test\*\*[^`]*`([^`]+)`", phase2(text))
+    m = re.search(r"\*\*Proving test:?\*\*[^`]*`([^`]+)`", phase2(text))
     return m.group(1).strip() if m else None
 
 

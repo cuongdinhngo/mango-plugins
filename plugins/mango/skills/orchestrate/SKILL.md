@@ -1,0 +1,156 @@
+---
+name: orchestrate
+description: Runs several mango tickets in one unattended session — each ticket through autorun in its own worktree and its own context, at most K building at once, overlapping tickets stacked rather than run side by side. A ticket that needs a human parks and frees its slot; the questions wait in one inbox. Stops when every ticket has a PR or is parked, then prints the merge order. Never merges. Use for a batch handed over for the night; use autorun for one ticket.
+---
+
+**`<mango>` = this plugin's root:** `${CLAUDE_PLUGIN_ROOT}` when the host sets it, else the plugin root
+this skill file sits in, else a read-only search for a directory holding `PRINCIPLES.md` and
+`.claude-plugin/plugin.json` — **more than one hit → take the HIGHEST `version` in its `plugin.json`
+(semver compare, never `find` order, never a lexicographic sort) and report the candidate count** —
+never a hardcoded path. Unresolvable → say so and stop: this skill has no inline fallback.
+
+Operate under `<mango>/PRINCIPLES.md`. This skill **schedules**; it does not reimplement any phase and
+adds no gate. Each ticket runs `autorun`, unchanged, through one `ticket-runner` agent. Every decision
+about what runs next comes from `<mango>/scripts/mango_sched.py`, whose **exit status and printed lines
+are the verdict** — quote its lines, never restate them, never act on a ticket it did not name.
+
+## Usage
+
+```
+/mango:orchestrate <KEY> <KEY> …            # plan, then run; K from .harness.json (default 2)
+/mango:orchestrate <KEY> … --plan-only      # print the waves and the next actions; run nothing
+/mango:orchestrate <KEY> … --no-reviewer    # seat flags pass through to every runner, recorded per ticket
+/mango:orchestrate inbox <KEY> …            # answer every parked question in one sitting
+/mango:orchestrate resume <KEY> …           # after merges: recheck open PRs, clean up, continue
+```
+
+## Ground rules
+
+- Read `${CLAUDE_PROJECT_DIR}/.harness.json`; run the `doctor` checks; **refuse to start** while any ❌
+  remains. Optional settings live in its `orchestrate` block.
+- Every ticket needs a local ticket file with a `depends_on` frontmatter key (`[]` is fine). The script
+  refuses (exit 2) a missing key, an unknown dependency or a cycle: print its line and stop.
+- One ticket, or a fleet where every ticket depends on the one before → say so and use `autorun`.
+- **Any OS.** Run shell steps in the host's Bash (Git Bash on Windows) with `/` in paths; call scripts
+  with `python3`, or `py -3` / `python` where `python3` is missing or is the Windows Store stub.
+- `.worktrees/` (or `orchestrate.worktree_dir`) must be git-ignored; if it is not, ask the human to add
+  it and stop. Never edit `.gitignore` yourself.
+
+## `--plan-only`
+
+Run `mango_sched.py waves` and `mango_sched.py plan` with the same `--tickets`, print both outputs as
+they are, and stop: no worktree, no dispatch, no authorisation, no `doctor` or git-ignore check — it
+reads only. A ticket with no Gate-2 change
+list is previewed from its `touches` frontmatter or shown with unknown files — an estimate, never an
+admission.
+
+## Handover authorisation (before the first dispatch)
+
+Take **one explicit authorisation naming exactly**: push each fleet ticket's own branch; open each
+ticket's PR against the base the script names; push one `chore/bookkeeping-<date>` branch and open its
+PR. Nothing else — never a merge, a force-push, a push to the default branch, a tracker transition.
+**Silence is never that authorisation.** Pass it verbatim to every runner: the plan stage
+records it in the run contract and pushes nothing.
+
+## The tick
+
+Run it at start, whenever a runner returns, and on `resume`:
+
+```
+T=$(mktemp -d)
+gh pr list --state all --limit 300 --json number,state,headRefName,baseRefName > $T/prs.json
+python3 <mango>/scripts/mango_sched.py plan --repo <repo> --tickets <KEY…> --prs $T/prs.json \
+    --running <KEY=plan|build for each runner dispatched in this session and not yet returned>
+rm -r "$T"
+```
+
+Use `config.pr_host`'s equivalent of the PR list when it is not `gh`; no PR host → omit `--prs`. Exit
+`2` → print the REFUSED line and stop. Exit `3` → print it, record `orchestrate: not-checkable`, and stop.
+
+### Act on each `SCHED:` line, and only those
+
+| Line | Action |
+|---|---|
+| `ADMIT \| plan \| base <B>` | `git -C <repo> worktree add --detach <repo>/.worktrees/<KEY> <B>` (`default` = the default branch); copy each `orchestrate.env_include` file; run `orchestrate.worktree_setup` inside it. Dispatch a runner, STAGE plan |
+| `ADMIT \| build \| base <B>` · `STACK \| build on <X> \| base <B>` | If the worktree's HEAD is not `<B>`: `git -C <worktree> checkout --detach <B>`; a refusal → write `PARK: conflict` in that ticket's doc. Dispatch a runner, STAGE build |
+| `RESUME \| plan\|build \| base <B>` | Dispatch a runner for that stage in the existing worktree |
+| `WAIT` · `RUNNING` · `PARKED` · `DONE` | Nothing now; `DONE … cleanup worktree` is handled by `resume` |
+
+A failed `worktree_setup` → remove that worktree, print the failing command, and leave the ticket out of
+this session's ticks.
+
+### Dispatching a runner
+
+`ticket-runner`, in the background, one per ticket, with exactly this brief:
+
+```
+TICKET <KEY> · STAGE plan|build · WORKTREE <absolute path> · BASE <branch>
+HANDOVER <the verbatim grant>
+SEATS <the seat flags or none> · DEFER <orchestrate.deferred_files + config.lessons_path, or none>
+```
+
+When it returns, record its `RUNNER:` line and tick again. `failed` → print its sentence and leave that
+ticket out of this session's ticks. A permission prompt a runner raises waits in this session for a
+human; the other runners continue.
+
+### Parked tickets
+
+A parked ticket has freed its slot; keep ticking. When the host offers a push notification and a human
+asked for one, send `<KEY> parked: <reason>, <n> open item(s)`.
+
+## Fleet end
+
+When no runner is in flight and the plan has no `ADMIT` or `RESUME`:
+
+1. **Collector.** `python3 <mango>/scripts/mango_sched.py collect --repo <repo> --tickets <KEY…> --prs <list>`.
+   `COLLECT: 0 block(s)` → skip. Otherwise:
+   `git -C <repo> worktree add -b chore/bookkeeping-<YYYYMMDD> <repo>/.worktrees/bookkeeping-<YYYYMMDD> <default>`;
+   apply every block to its file in the printed order — append a row as written, make an edit as the block
+   describes, and fill in the PR number it names; run `config.test_command`; commit; push; open the PR
+   with "merge after every other PR of this fleet" in its body.
+2. Print the final `FLEET:` line, `python3 <mango>/scripts/mango_sched.py order …`'s `MERGE ORDER:` line
+   (the collector PR last), and `INBOX: <n> parked — <KEY>: <reason>, …`. Put "merge after #<n>" in each
+   PR body the merge order makes depend on another, as a comment through the PR host — no other edit.
+3. Print one aggregate line — counts only, never a key, path or name:
+   `FLEET ROW: tickets=<n> pr=<n> parked=<n> failed=<n> minutes=<n> runners=<n> runner_tokens=<n|unmeasured> parks=<reason:n,…|none> deferred_blocks=<n>`.
+
+## `inbox`
+
+For each ticket the plan shows `PARKED`, read its doc's `PARK:` line and the open items it counts (the
+Clarifications rows for human decision, or the stop `autorun` reported). Ask with the host's typed
+question UI if it has one (on Claude Code, `AskUserQuestion`), else as numbered questions in chat — at
+most four questions per call, grouped by ticket, the open question verbatim.
+
+- Record each answer **in that ticket's own working doc** — the copy inside its worktree
+  (`.worktrees/<KEY>/…`), never the main checkout's: the Clarifications row resolved `by human`, a
+  Decision-log row, and **Blocked on:** cleared. One ticket's answer never closes another's.
+- `permission` → the human grants it (an allow rule) or the ticket stays parked. `conflict`,
+  `env-fault`, `gate-red`, `privacy` → cleared only on the human's word that it is fixed.
+- **Silence never approves**: an unanswered item stays parked. Then tick.
+
+## `resume`
+
+1. `git -C <repo> fetch`, then the tick's PR snapshot.
+2. `python3 <mango>/scripts/mango_sched.py recheck --repo <repo> --tickets <KEY…> --prs <list> --default <default>`.
+   For every line but `current`: `git -C <repo> worktree add --detach $T <branch>`, then
+   `git -C $T merge --no-commit --no-ff origin/<default>`.
+   - A conflict → `PARK: conflict` in that ticket's doc.
+   - Clean → run `config.test_command` in `$T` (and `proof.py` when the doc declares `PROTOCOL: v0.2`);
+     red → `PARK: gate-red`.
+   - `substantive` and green → list it as `re-review before merge: <KEY>`.
+   Always `git worktree remove --force $T`. **Nothing is pushed**: the PR branch is not changed.
+3. Each `DONE … cleanup worktree`, and `.worktrees/bookkeeping-*` once its PR is merged:
+   `git -C <worktree> status --porcelain` empty → `git worktree remove <worktree>`; otherwise keep it. Print `CLEANUP: <n> removed | <m> kept`.
+4. Tick: tickets waiting on a merged dependency are admitted now.
+
+## Non-negotiables
+
+- **No merge, ever.** The human merges, in the printed order.
+- **A want-decision parks; it is never assumed.** `autorun`'s `j > 0` rule holds in every runner.
+- **Never resolve a code conflict** — a conflict parks the ticket.
+- **One runner per ticket, one ticket per worktree**; a runner never touches another worktree or the
+  main checkout.
+- **No gate is added or removed.** Every ticket's gates close inside its own `autorun`.
+- **Never edit the scheduler's verdict**: act only on its lines, and never dispatch beyond them.
+- The main session reads only `FLEET:`, `SCHED:`, `RUNNER:` and the parked items; it never reads a full
+  working doc except to record an inbox answer.

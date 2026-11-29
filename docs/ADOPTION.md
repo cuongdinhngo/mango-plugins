@@ -35,6 +35,14 @@ choose each standard; ratify the ones you keep. Between tickets, run `/mango:pro
 
 **Measure:** rules ratified, and rules still provisional.
 
+## Then — batches overnight (Experimental)
+
+**Action:** once single `autorun` tickets reach clean PRs, hand over 3–6 at once with
+`/mango:orchestrate` — preview with `--plan-only` first ([how to](./howto/run-a-fleet.md)).
+
+**Measure:** the `FLEET ROW:` line it prints at the end — tickets, PRs, parks by reason, minutes —
+counts only, so it can be shared without the project's keys, paths or names.
+
 ## When not to use mango
 
 - Prototypes and spikes, where the code is expected to be thrown away.

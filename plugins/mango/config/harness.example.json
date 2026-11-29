@@ -104,6 +104,18 @@
     "//proof": "proof.py runs the design's proving-test command on the base source with the head's tests, then on the head, and classifies each test by the kind of failure. enabled: false records a waiver line instead (disclosed, never a pass). timeout_s bounds each run (default 300). test_paths are the globs naming test files to bring from the head (default tests/*, test/*, */tests/*, test_*.py, */test_*.py, *_test.py). Reads unittest only; another runner is could-not-run.",
     "proof": { "enabled": true, "timeout_s": 300, "test_paths": ["tests/*"] }
   },
+  "//orchestrate": "OPTIONAL. Settings for /mango:orchestrate, which runs several tickets through autorun, each in its own git worktree. k_build: tickets building at once (default 2; more than 3 is rarely worth the memory). k_plan: tickets planning at once (default 3; planning writes only the working doc). mergeable_globs: files two tickets may both change without conflict (prose, append-only). deferred_files: shared bookkeeping files no ticket edits — each ticket writes a deferred block in its working doc and one collector PR applies them all (lessons_path is always deferred). serial_classes: class → paths; two tickets touching one class never build side by side (e.g. a version bump). worktree_dir must be git-ignored. worktree_setup: a command run in each new worktree (e.g. a dependency install). env_include: untracked files copied into each worktree. max_stack_depth: how many tickets may stack on one another (default 3). Unset → the defaults: conservative, so never wrong, only less parallel.",
+  "orchestrate": {
+    "k_build": 2,
+    "k_plan": 3,
+    "mergeable_globs": [],
+    "deferred_files": [],
+    "serial_classes": {},
+    "worktree_dir": ".worktrees",
+    "worktree_setup": null,
+    "env_include": [],
+    "max_stack_depth": 3
+  },
   "//cause_taxonomy": "The categories analysis classifies a bug's root cause against.",
   "cause_taxonomy": [
     "logic",

@@ -1945,7 +1945,7 @@ class TestConsoleEncoding(unittest.TestCase):
         self.assertIn("≥", proc.stdout)
 
     def test_every_script_usage_survives_a_cp1252_console(self):
-        for name in ("check_lines.py", "run_contract.py", "reconcile.py", "budget.py"):
+        for name in ("check_lines.py", "run_contract.py", "reconcile.py", "budget.py", "mango_sched.py"):
             with self.subTest(script=name):
                 proc = self.run_script(name)
                 self.assertNotIn("UnicodeEncodeError", proc.stderr)
@@ -1987,8 +1987,8 @@ class TestProof(unittest.TestCase):
         self.repo = self.tmp / "repo"
         (self.repo / "pkg").mkdir(parents=True)
         (self.repo / "tests").mkdir()
-        (self.repo / "pkg" / "__init__.py").write_text(BASE_PKG)
-        (self.repo / "tests" / "__init__.py").write_text("")
+        (self.repo / "pkg" / "__init__.py").write_text(BASE_PKG, encoding="utf-8")
+        (self.repo / "tests" / "__init__.py").write_text("", encoding="utf-8")
         (self.repo / "tests" / "test_old.py").write_text(
             "import unittest\nfrom pkg import old\n"
             "class Old(unittest.TestCase):\n    def test_old(self):\n        self.assertEqual(old(), 1)\n")
@@ -2008,17 +2008,17 @@ class TestProof(unittest.TestCase):
         for rel, text in files.items():
             path = self.repo / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
+            path.write_text(text, encoding="utf-8")
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "head")
 
     def run_proof(self, command, guards="none", config=None):
         doc = self.tmp / "PROJ-1.work.md"
-        doc.write_text(PROOF_DOC.format(command=command, guards=guards))
+        doc.write_text(PROOF_DOC.format(command=command, guards=guards), encoding="utf-8")
         args = ["proof.py", "run", str(doc), "--base", self.base, "--repo", str(self.repo)]
         if config is not None:
             cfg = self.tmp / "harness.json"
-            cfg.write_text(json.dumps(config))
+            cfg.write_text(json.dumps(config), encoding="utf-8")
             args += ["--config", str(cfg)]
         buf = io.StringIO()
         with redirect_stdout(buf):
@@ -2130,7 +2130,7 @@ class TestProof(unittest.TestCase):
             self.assertEqual(self.counts(out)["proving test(s)"], 1)
             self.assertEqual(self.counts(out)["could-not-run"], 1)
         doc = self.tmp / "empty.work.md"
-        doc.write_text("# PROJ-1\n\n## Phase 2 — Design\n\nno command here\n")
+        doc.write_text("# PROJ-1\n\n## Phase 2 — Design\n\nno command here\n", encoding="utf-8")
         buf = io.StringIO()
         with redirect_stdout(buf):
             status = proof.main(["proof.py", "run", str(doc), "--base", self.base, "--repo", str(self.repo)])
@@ -2186,6 +2186,10 @@ class TestProof(unittest.TestCase):
                "- **Regression guards:** `A.test_a` · `B.test_b`\n\n## Phase 3\n")
         self.assertEqual(proof.proving_command(doc), "python3 -m unittest right")
         self.assertEqual(proof.regression_guards(doc), ["A.test_a", "B.test_b"])
+
+    def test_the_label_with_its_colon_inside_the_bold_is_read_too(self):
+        doc = "## Phase 2 — Design\n\n**Proving test:** `python3 -m unittest tests.test_stats`\n\n## Phase 3\n"
+        self.assertEqual(proof.proving_command(doc), "python3 -m unittest tests.test_stats")
 
 
 STATS_DOC = """# {key} — {title} (working doc)
@@ -2338,6 +2342,411 @@ class TestTicketStats(unittest.TestCase):
         self.assertEqual(len(cells), len(ticket_stats.FIELDS))
         self.assertEqual(cells[-2:], ["1.23.0", "2026-11-06"])
         self.assertIn("| Lane |", ticket_stats.header_row())
+
+# --------------------------------------------------------------------------- MANGO SCHED
+
+import random  # noqa: E402
+
+import mango_sched as ms  # noqa: E402
+
+SCHED_HARNESS = {
+    "tickets_dir": "docs/tickets", "lessons_path": "docs/LESSONS.md",
+    "orchestrate": {"k_build": 2, "k_plan": 3, "mergeable_globs": ["README.md"],
+                    "deferred_files": ["docs/LEDGER.md"],
+                    "serial_classes": {"contract-bump": ["src/contract.py"]}},
+}
+
+
+def sched_doc(key, files, gate2=True, park="", extra=""):
+    rows = "\n".join(f"| change {i} | {f} | none identified | R1 | 1/1 |" for i, f in enumerate(files, 1))
+    return (f"# {key} (working doc)\n\n## Phase 2 — Design ✋ Gate 2\n\n**Smallest change-list** (traced):\n\n"
+            "| Change | File/area | Blast radius (side-effect surface) | Ph2 covered by | k/N |\n"
+            "|--------|-----------|------------------------------------|----------------|-----|\n"
+            f"{rows}\n\n- **Gate 2 status:** {'cleared' if gate2 else 'waiting on user / cleared'}\n\n"
+            f"## Phase 5 — Finalise\n\n{extra}\n\n## Session status\n\n- **Blocked on:** {park}\n")
+
+
+class SchedRepo:
+    """A throwaway fleet repo: tickets with frontmatter, and a worktree + working doc per planned ticket."""
+
+    def __init__(self, test, deps, harness=None):
+        self.dir = tempfile.mkdtemp()
+        test.addCleanup(shutil.rmtree, self.dir, True)
+        new_repo(self.dir)
+        Path(self.dir, ".harness.json").write_text(json.dumps(harness or SCHED_HARNESS), encoding="utf-8")
+        os.makedirs(Path(self.dir, "docs", "tickets"), exist_ok=True)
+        self.keys = list(deps)
+        for key, ds in deps.items():
+            fm = "" if ds is None else f"---\ndepends_on: [{', '.join(ds)}]\n---\n"
+            Path(self.dir, "docs", "tickets", f"{key}.md").write_text(f"{fm}# {key}\n", encoding="utf-8")
+        git(self.dir, "add", "-A")
+        git(self.dir, "commit", "-q", "-m", "tickets")
+
+    def plan_doc(self, key, files, branch=None, **kw):
+        wt = Path(self.dir, ".worktrees", key)
+        git(self.dir, "worktree", "add", "-q", "--detach", str(wt), "main")
+        if branch:
+            git(str(wt), "checkout", "-q", "-b", branch)
+        Path(wt, "docs", "tickets", f"{key}.work.md").write_text(sched_doc(key, files, **kw), encoding="utf-8")
+
+    def run(self, cmd, *extra, prs=None):
+        args = [cmd, *extra, "--repo", self.dir, "--tickets", *self.keys]
+        if prs is not None:
+            pf = Path(self.dir, ".git", "prs.json")
+            pf.write_text(json.dumps(prs), encoding="utf-8")
+            args += ["--prs", str(pf)]
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = ms.main(args)
+        return buf.getvalue(), code
+
+
+def sched_line(out, key):
+    return next(line for line in out.splitlines() if line.startswith(f"SCHED: {key} |"))
+
+
+class TestSchedChangeList(unittest.TestCase):
+    def test_paths_are_read_from_the_file_area_column(self):
+        paths, why = ms.change_list(sched_doc("PROJ-1", ["`src/a.py`", "src/b.py, docs/x.md"]))
+        self.assertEqual(paths, ["docs/x.md", "src/a.py", "src/b.py"])
+        self.assertIsNone(why)
+
+    def test_a_row_with_no_path_makes_the_set_unknown(self):
+        paths, why = ms.change_list(sched_doc("PROJ-1", ["src/a.py", "the parser module"]))
+        self.assertIsNone(paths)
+        self.assertIn("row 2 has no path", why)
+
+    def test_an_empty_template_table_is_unknown_not_empty(self):
+        paths, why = ms.change_list(sched_doc("PROJ-1", ["", ""]).replace("| change 1 |  |", "|  |  |"))
+        self.assertIsNone(paths)
+
+    def test_the_table_after_the_change_list_is_not_read_as_part_of_it(self):
+        doc = sched_doc("PROJ-1", ["`src/a.py`"]).replace(
+            "- **Gate 2 status:**",
+            "Prose between tables.\n\n| # | Handle | Answer |\n|---|---|---|\n| 1 | none | does not apply |\n\n"
+            "- **Gate 2 status:**")
+        self.assertEqual(ms.change_list(doc), (["src/a.py"], None))
+
+    def test_a_windows_path_is_read_in_git_spelling(self):
+        paths, _ = ms.change_list(sched_doc("PROJ-1", ["`src\\store.py`", ".\\docs\\a.md"]))
+        self.assertEqual(paths, ["docs/a.md", "src/store.py"])
+
+    def test_globs_match_case_sensitively_on_every_os(self):
+        self.assertTrue(ms.matches("docs/guide.md", ["docs/*.md"]))
+        self.assertTrue(ms.matches("docs\\guide.md", ["docs/*.md"]))
+        self.assertFalse(ms.matches("Docs/guide.md", ["docs/*.md"]), "git paths are case-sensitive")
+
+    def test_park_is_read_only_from_session_status(self):
+        doc = sched_doc("PROJ-1", ["a.py"], park="`PARK: want-decision | 2 open items | at 2026-11-28T03:10Z`")
+        self.assertEqual(ms.park_of(doc)["reason"], "want-decision")
+        quoted = doc.replace("## Session status", "`PARK: stall | 1 open item | at 2026-11-28T03:10Z`\n\n"
+                                                  "## Session status").replace("`PARK: want-decision | 2 open items | at 2026-11-28T03:10Z`", "")
+        self.assertIsNone(ms.park_of(quoted), "a PARK line outside Session status is history, not state")
+
+
+class TestSchedPlan(unittest.TestCase):
+    def test_disjoint_tickets_build_together_and_an_overlap_waits_with_its_reason(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": []})
+        r.plan_doc("PROJ-1", ["src/store.py"])
+        r.plan_doc("PROJ-2", ["src/api.py"])
+        r.plan_doc("PROJ-3", ["src/store.py"])
+        out, code = r.run("plan", "--running", "PROJ-1=build")
+        self.assertEqual(code, 0, out)
+        self.assertIn("ADMIT | build", sched_line(out, "PROJ-2"))
+        self.assertIn("WAIT | shared src/store.py with PROJ-1", sched_line(out, "PROJ-3"))
+
+    def test_an_unknown_change_list_is_never_admitted_beside_a_writer(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["src/store.py"])
+        r.plan_doc("PROJ-2", ["the parser module"])
+        out, _ = r.run("plan", "--running", "PROJ-1=build")
+        self.assertIn("WAIT | own change list unknown", sched_line(out, "PROJ-2"))
+
+    def test_mergeable_deferred_and_lessons_files_never_conflict(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["src/a.py", "README.md", "docs/LEDGER.md", "docs/LESSONS.md"])
+        r.plan_doc("PROJ-2", ["src/b.py", "README.md", "docs/LEDGER.md", "docs/LESSONS.md"])
+        out, _ = r.run("plan", "--running", "PROJ-1=build")
+        self.assertIn("ADMIT | build", sched_line(out, "PROJ-2"))
+
+    def test_a_serial_class_is_derived_from_the_paths(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []},
+                      harness={**SCHED_HARNESS, "orchestrate": {**SCHED_HARNESS["orchestrate"],
+                                                                "mergeable_globs": ["src/contract.py"]}})
+        r.plan_doc("PROJ-1", ["src/contract.py", "src/a.py"])
+        r.plan_doc("PROJ-2", ["src/contract.py", "src/b.py"])
+        out, _ = r.run("plan", "--running", "PROJ-1=build")
+        self.assertIn("class contract-bump", sched_line(out, "PROJ-2"))
+
+    def test_the_build_cap_holds(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": []})
+        for k, f in (("PROJ-1", "a.py"), ("PROJ-2", "b.py"), ("PROJ-3", "c.py")):
+            r.plan_doc(k, [f])
+        out, _ = r.run("plan")
+        self.assertEqual(out.count("ADMIT | build"), 2, out)
+        self.assertIn("WAIT | cap build 2/2", sched_line(out, "PROJ-3"))
+
+    def test_a_parked_ticket_frees_its_slot(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": []})
+        r.plan_doc("PROJ-1", ["a.py"], park="`PARK: want-decision | 1 open item | at 2026-11-28T03:10Z`")
+        r.plan_doc("PROJ-2", ["b.py"])
+        r.plan_doc("PROJ-3", ["c.py"])
+        out, _ = r.run("plan")
+        self.assertIn("PARKED | want-decision", sched_line(out, "PROJ-1"))
+        self.assertIn("ADMIT | build", sched_line(out, "PROJ-2"))
+        self.assertIn("ADMIT | build", sched_line(out, "PROJ-3"))
+
+    def test_an_overlap_with_an_open_pr_stacks_and_the_merge_order_puts_the_holder_first(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["src/store.py"], branch="feat/PROJ-1-x")
+        r.plan_doc("PROJ-2", ["src/store.py"])
+        prs = [{"number": 11, "state": "OPEN", "headRefName": "feat/PROJ-1-x", "baseRefName": "main"}]
+        out, _ = r.run("plan", prs=prs)
+        self.assertIn("STACK | build on PROJ-1 | base feat/PROJ-1-x", sched_line(out, "PROJ-2"))
+        r.plan_doc_branch = None
+        git(str(Path(r.dir, ".worktrees", "PROJ-2")), "checkout", "-q", "-b", "feat/PROJ-2-y")
+        prs.append({"number": 12, "state": "OPEN", "headRefName": "feat/PROJ-2-y", "baseRefName": "feat/PROJ-1-x"})
+        out, _ = r.run("order", prs=prs)
+        self.assertIn("MERGE ORDER: PROJ-1 (#11) → PROJ-2 (#12)", out)
+
+    def test_a_dependent_plans_on_its_parent_branch_only_once_the_parent_has_a_pr(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": ["PROJ-1"]})
+        out, _ = r.run("plan")
+        self.assertIn("WAIT | depends on PROJ-1", sched_line(out, "PROJ-2"))
+        r.plan_doc("PROJ-1", ["a.py"], branch="feat/PROJ-1-x")
+        out, _ = r.run("plan", prs=[{"number": 5, "state": "OPEN", "headRefName": "feat/PROJ-1-x"}])
+        self.assertIn("ADMIT | plan | base feat/PROJ-1-x", sched_line(out, "PROJ-2"))
+
+    def test_an_interrupted_run_resumes(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["a.py"], gate2=False)
+        r.plan_doc("PROJ-2", ["b.py"], branch="feat/PROJ-2-y")
+        out, _ = r.run("plan")
+        self.assertIn("RESUME | plan | base default", sched_line(out, "PROJ-1"))
+        self.assertIn("RESUME | build | base default", sched_line(out, "PROJ-2"))
+        mango = Path(r.dir, ".worktrees", "PROJ-2", ".mango")
+        mango.mkdir()
+        Path(mango, "run-contract-PROJ-2.txt").write_text(
+            "RUN CONTRACT v1\n  key: PROJ-2\n  base: feat/PROJ-9-z@deadbee\n", encoding="utf-8")
+        out, _ = r.run("plan")
+        self.assertIn("RESUME | build | base feat/PROJ-9-z", sched_line(out, "PROJ-2"),
+                      "a resumed stacked build keeps the base its contract recorded")
+
+    def test_merged_tickets_are_done_and_flag_their_worktree_for_cleanup(self):
+        r = SchedRepo(self, {"PROJ-1": []})
+        r.plan_doc("PROJ-1", ["a.py"], branch="feat/PROJ-1-x")
+        out, _ = r.run("plan", prs=[{"number": 3, "state": "MERGED", "headRefName": "feat/PROJ-1-x"}])
+        self.assertIn("DONE | pr #3 merged | cleanup worktree", sched_line(out, "PROJ-1"))
+
+    def test_a_directory_or_glob_entry_conflicts_with_every_file_under_it(self):
+        for area in ("`src/auth/`", "`src/auth/*`", "`src/auth/**`", "`src/auth`"):
+            with self.subTest(area=area):
+                r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": []})
+                r.plan_doc("PROJ-1", [area])
+                r.plan_doc("PROJ-2", ["src/auth/login.py"])
+                r.plan_doc("PROJ-3", ["src/billing/pay.py"])
+                out, _ = r.run("plan", "--running", "PROJ-1=build")
+                self.assertIn("WAIT | shared", sched_line(out, "PROJ-2"))
+                self.assertIn("ADMIT | build", sched_line(out, "PROJ-3"))
+        self.assertTrue(ms.overlaps("src/*.py", "src/a/*"), "two areas sharing a prefix overlap")
+        self.assertFalse(ms.overlaps("src/auth/", "src/authz.py"))
+
+    def test_a_directory_entry_takes_the_serial_class_of_a_file_under_it(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["src/contract.py"])
+        r.plan_doc("PROJ-2", ["`src/`"])
+        out, _ = r.run("plan", "--running", "PROJ-1=build")
+        self.assertIn("WAIT |", sched_line(out, "PROJ-2"))
+        out, code = r.run("explain", "PROJ-2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("classes contract-bump", out)
+
+    def test_interrupted_builds_resume_under_the_cap_and_never_beside_an_overlap(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": [], "PROJ-4": []})
+        r.plan_doc("PROJ-1", ["x.py"], branch="feat/PROJ-1-a")
+        r.plan_doc("PROJ-2", ["x.py"], branch="feat/PROJ-2-b")
+        r.plan_doc("PROJ-3", ["y.py"], branch="feat/PROJ-3-c")
+        r.plan_doc("PROJ-4", ["z.py"], branch="feat/PROJ-4-d")
+        out, _ = r.run("plan")
+        self.assertIn("RESUME | build", sched_line(out, "PROJ-1"))
+        self.assertIn("WAIT | shared x.py with PROJ-1", sched_line(out, "PROJ-2"))
+        self.assertIn("RESUME | build", sched_line(out, "PROJ-3"))
+        self.assertIn("WAIT | cap build 2/2", sched_line(out, "PROJ-4"))
+        self.assertEqual(out.count("RESUME | build"), 2, out)
+
+    def test_an_interrupted_build_holds_its_files_against_a_new_admission(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["x.py"], branch="feat/PROJ-1-a")
+        r.plan_doc("PROJ-2", ["x.py"])
+        out, _ = r.run("plan")
+        self.assertIn("RESUME | build", sched_line(out, "PROJ-1"))
+        self.assertIn("WAIT | shared x.py with PROJ-1", sched_line(out, "PROJ-2"))
+
+    def test_interrupted_plans_resume_under_the_plan_cap(self):
+        keys = {f"PROJ-{i}": [] for i in range(1, 5)}
+        r = SchedRepo(self, keys)
+        for k in keys:
+            r.plan_doc(k, ["a.py"], gate2=False)
+        out, _ = r.run("plan")
+        self.assertEqual(out.count("RESUME | plan"), 3, out)
+        self.assertIn("WAIT | cap plan 3/3", sched_line(out, "PROJ-4"))
+
+    def test_a_worktree_is_found_whatever_spelling_the_repo_path_has(self):
+        # Windows hands tempfile a short 8.3 path while git prints the long one; a symlink reproduces the
+        # same mismatch on every platform that can create one.
+        r = SchedRepo(self, {"PROJ-1": []})
+        r.plan_doc("PROJ-1", ["a.py"])
+        alias = Path(tempfile.mkdtemp(), "alias")
+        self.addCleanup(shutil.rmtree, alias.parent, True)
+        try:
+            os.symlink(r.dir, alias, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this platform cannot create a directory symlink")
+        r.dir = str(alias)
+        out, _ = r.run("plan")
+        self.assertIn("ADMIT | build", sched_line(out, "PROJ-1"))
+
+    def test_a_ticket_file_saved_with_a_byte_order_mark_is_read(self):
+        r = SchedRepo(self, {"PROJ-1": []})
+        tf = Path(r.dir, "docs", "tickets", "PROJ-1.md")
+        tf.write_bytes(b"\xef\xbb\xbf" + tf.read_bytes())
+        out, code = r.run("plan")
+        self.assertEqual(code, 0, out)
+        self.assertIn("ADMIT | plan", sched_line(out, "PROJ-1"))
+
+    def test_a_backslash_path_still_conflicts_with_its_slash_spelling(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["src/store.py"])
+        r.plan_doc("PROJ-2", ["`src\\store.py`"])
+        out, _ = r.run("plan", "--running", "PROJ-1=build")
+        self.assertIn("WAIT | shared src/store.py with PROJ-1", sched_line(out, "PROJ-2"))
+
+    def test_recheck_reads_paths_with_spaces_and_non_ascii_names(self):
+        r = SchedRepo(self, {"PROJ-1": []})
+        r.plan_doc("PROJ-1", ["`docs/my notes.md`", "`src/café.py`"], branch="feat/PROJ-1-x")
+        for name in ("docs/my notes.md", "src/café.py"):
+            Path(r.dir, name).parent.mkdir(parents=True, exist_ok=True)
+            Path(r.dir, name).write_text("main moved\n", encoding="utf-8")
+        git(r.dir, "add", "-A")
+        git(r.dir, "commit", "-q", "-m", "main moves")
+        out, code = r.run("recheck", prs=[{"number": 4, "state": "OPEN", "headRefName": "feat/PROJ-1-x"}])
+        self.assertEqual(code, 0, out)
+        self.assertIn("RECHECK: PROJ-1 | substantive | docs/my notes.md, src/café.py", out)
+
+    def test_plan_is_deterministic(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": ["PROJ-1"]})
+        r.plan_doc("PROJ-1", ["a.py"])
+        r.plan_doc("PROJ-2", ["a.py"])
+        self.assertEqual(r.run("plan", "--json")[0], r.run("plan", "--json")[0])
+
+    def test_refusals(self):
+        out, code = SchedRepo(self, {"PROJ-1": None}).run("plan")
+        self.assertEqual(code, 2, out)
+        self.assertIn("no `depends_on`", out)
+        out, code = SchedRepo(self, {"PROJ-1": ["PROJ-2"], "PROJ-2": ["PROJ-1"]}).run("plan")
+        self.assertEqual(code, 2, out)
+        self.assertIn("cycle", out)
+        out, code = SchedRepo(self, {"PROJ-1": ["PROJ-404"], "PROJ-2": []}).run("plan")
+        self.assertEqual(code, 2, out)
+        self.assertIn("PROJ-404, not in --tickets", out)
+        self.assertNotIn("ADMIT", out, "a refusal admits nothing")
+
+    def test_a_change_list_without_a_separator_row_keeps_its_first_row(self):
+        doc = sched_doc("PROJ-1", ["src/a.py", "src/b.py"]).replace(
+            "|--------|-----------|------------------------------------|----------------|-----|\n", "")
+        self.assertEqual(ms.change_list(doc)[0], ["src/a.py", "src/b.py"])
+
+    def test_collect_lists_deferred_blocks_in_merge_order(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["a.py"], branch="feat/PROJ-1-x", extra="```deferred docs/LEDGER.md\n| PROJ-1 | row |\n```")
+        r.plan_doc("PROJ-2", ["b.py"], branch="feat/PROJ-2-y", extra="```deferred docs/LEDGER.md\n| PROJ-2 | row |\n```")
+        prs = [{"number": 8, "state": "OPEN", "headRefName": "feat/PROJ-2-y"},
+               {"number": 7, "state": "OPEN", "headRefName": "feat/PROJ-1-x"}]
+        out, code = r.run("collect", prs=prs)
+        self.assertEqual(code, 0, out)
+        self.assertIn("COLLECT: 2 block(s) | 1 file(s) | from 2 ticket(s)", out)
+        self.assertLess(out.index("| PROJ-1 | row |"), out.index("| PROJ-2 | row |"))
+
+
+class TestSchedSafetyProperty(unittest.TestCase):
+    """Over random fleets: two writers that share a substantive file or a class are never active together,
+    an unknown change list is never admitted beside another writer, and the build cap always holds."""
+
+    @staticmethod
+    def ticket(deps, paths, **kw):
+        t = {"deps": deps, "classes_declared": [], "touches": [], "worktree": True, "branch": None,
+             "park": None, "gate2": True, "reviewed": False, "paths": paths,
+             "paths_why": None if paths is not None else "no change list", "pr": None, "running": None}
+        t.update(kw)
+        return t
+
+    def test_random_fleets(self):
+        rng = random.Random(20261128)
+        pool = ["src/store.py", "src/api.py", "src/contract.py", "src/ui.py", "README.md", "docs/LEDGER.md",
+                "src/a.py", "src/b.py"]
+        seen = {"STACK": 0, "ADMIT": 0, "WAIT": 0}
+        for case in range(400):
+            n = rng.randint(2, 7)
+            keys = [f"PROJ-{i}" for i in range(1, n + 1)]
+            T = {}
+            for i, k in enumerate(keys):
+                deps = [d for d in keys[:i] if rng.random() < 0.2]
+                paths = None if rng.random() < 0.15 else sorted(rng.sample(pool, rng.randint(1, 3)))
+                running = "build" if rng.random() < 0.25 and not deps else None
+                pr = None
+                if running is None and paths is not None and rng.random() < 0.2:
+                    pr = {"number": i + 1, "state": "OPEN", "base": "main", "head": f"feat/{k}"}
+                T[k] = self.ticket(deps, paths, running=running, pr=pr, branch=f"feat/{k}" if pr else None)
+            S = {"orch": {**ms.DEFAULTS, "k_build": rng.choice([1, 2, 3]), "mergeable_globs": ["README.md"],
+                          "deferred_files": ["docs/LEDGER.md"], "serial_classes": {"contract-bump": ["src/contract.py"]}},
+                 "tickets": T, "order": keys, "external_deps": []}
+            st, acts, _, _ = ms.plan(S)
+            for verb, _why in acts.values():
+                if verb in seen:
+                    seen[verb] += 1
+            active = [k for k in keys if st[k] in ("BUILDING", "PR_OPEN")
+                      or acts.get(k, ("",))[0] in ("ADMIT", "STACK") and "build" in acts[k][1]]
+            stacked_on = {k: acts[k][1].split()[2] for k in keys if acts.get(k, ("",))[0] == "STACK"}
+            owner = {T[k]["branch"]: k for k in keys if T[k]["branch"]}
+            for k in keys:
+                m = re.search(r"build \| base (\S+)", acts.get(k, ("", ""))[1])
+                if m and m.group(1) in owner:
+                    stacked_on[k] = owner[m.group(1)]
+            newly = [k for k in keys if acts.get(k, ("",))[0] in ("ADMIT", "STACK") and "build" in acts[k][1]]
+            already = sum(1 for k in keys if T[k]["running"] == "build")
+            self.assertLessEqual(len(newly), max(0, S["orch"]["k_build"] - already), f"case {case}: cap broken")
+            for a, b in ((a, b) for i, a in enumerate(active) for b in active[i + 1:]):
+                if stacked_on.get(a) == b or stacked_on.get(b) == a:
+                    self.assertIn(T[stacked_on.get(a) or stacked_on.get(b)]["pr"] and "OPEN", ("OPEN",),
+                                  f"case {case}: stacked on a ticket with no open PR")
+                    continue
+                if b in newly or a in newly:
+                    pa, pb = T[a]["paths"], T[b]["paths"]
+                    self.assertFalse(pa is None or pb is None, f"case {case}: unknown set admitted beside {a}/{b}")
+                    shared = {p for p in set(pa) & set(pb) if p not in ("README.md", "docs/LEDGER.md")}
+                    self.assertFalse(shared, f"case {case}: {a} and {b} share {shared}")
+        for verb, n in seen.items():
+            self.assertGreater(n, 20, f"the random fleets exercised {verb} only {n} times — the property is vacuous")
+
+
+class TestParkLine(unittest.TestCase):
+    DOC = ("# PROJ-1\n\n## Session status\n\n- **Current phase:** finalise\n"
+           "- **Blocked on:** `PARK: want-decision | 2 open items | at 2026-11-28T03:10Z`\n")
+
+    def park_report(self, doc):
+        lines, _ = cl.check_doc(doc)
+        return "\n".join(x for x in lines if "PARK" in x)
+
+    def test_a_canonical_park_line_passes(self):
+        self.assertIn("PARK: PASS", self.park_report(self.DOC))
+
+    def test_an_unknown_reason_or_zero_items_fails(self):
+        self.assertIn("FAIL", self.park_report(self.DOC.replace("want-decision", "guessed")))
+        self.assertIn("n = 0", self.park_report(self.DOC.replace("2 open items", "0 open items")))
+
+    def test_park_is_never_required(self):
+        self.assertIsNone(cl.GRAMMARS["PARK"]["required_at"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
