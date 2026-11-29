@@ -49,7 +49,8 @@ admission.
 Take **one explicit authorisation naming exactly**: push each fleet ticket's own branch; open each
 ticket's PR against the base the script names; push one `chore/bookkeeping-<date>` branch and open its
 PR. Nothing else — never a merge, a force-push, a push to the default branch, a tracker transition.
-**Silence is never that authorisation.** Pass it verbatim to every build-stage runner.
+**Silence is never that authorisation.** Pass it verbatim to every runner: the plan stage
+records it in the run contract and pushes nothing.
 
 ## The tick
 
@@ -84,7 +85,7 @@ this session's ticks.
 
 ```
 TICKET <KEY> · STAGE plan|build · WORKTREE <absolute path> · BASE <branch>
-HANDOVER <the verbatim grant>          (build only)
+HANDOVER <the verbatim grant>
 SEATS <the seat flags or none> · DEFER <orchestrate.deferred_files + config.lessons_path, or none>
 ```
 

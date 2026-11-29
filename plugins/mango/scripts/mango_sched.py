@@ -182,7 +182,8 @@ def change_list(doc):
     if col is None:
         return None, "change list has no File/area column"
     paths, data = set(), 0
-    for n, row in enumerate(rows[2:], 1):
+    body = rows[2:] if re.fullmatch(r"[\s|:-]+", rows[1]) else rows[1:]
+    for n, row in enumerate(body, 1):
         cells = [c.strip() for c in row.strip().strip("|").split("|")]
         if not any(cells):
             continue
@@ -229,6 +230,37 @@ def matches(path, globs):
     return any(fnmatch.fnmatchcase(path, repo_path(g)) for g in globs)
 
 
+GLOB_CHARS = "*?["
+
+
+def is_area(entry):
+    """A directory (`src/auth/`) or a glob (`src/auth/*`) names an area, not one file."""
+    return entry.endswith("/") or any(c in entry for c in GLOB_CHARS)
+
+
+def stem(entry):
+    """The literal prefix of an area: everything before its first glob character."""
+    cut = min((entry.index(c) for c in GLOB_CHARS if c in entry), default=len(entry))
+    return entry[:cut]
+
+
+def overlaps(a, b):
+    """True when two change-list entries can name the same file. A directory or glob entry covers every
+    file under it; two areas overlap when one's literal prefix contains the other's — never disjoint by
+    spelling alone."""
+    a, b = repo_path(a), repo_path(b)
+    if a == b:
+        return True
+    if not is_area(a) and not is_area(b):
+        return a.startswith(b.rstrip("/") + "/") or b.startswith(a.rstrip("/") + "/")
+    if is_area(a) and is_area(b):
+        return stem(a).startswith(stem(b)) or stem(b).startswith(stem(a))
+    area, path = (a, b) if is_area(a) else (b, a)
+    if area.endswith("/") and not any(c in area for c in GLOB_CHARS):
+        return path.startswith(area)
+    return fnmatch.fnmatchcase(path, area) or path.startswith(area.rstrip("/") + "/")
+
+
 # --------------------------------------------------------------------------- snapshot
 
 
@@ -273,8 +305,12 @@ def observe(repo, keys, prs, running, overrides):
                    "base": pr.get("baseRefName"), "head": pr.get("headRefName")} if pr else None,
             "running": running.get(key), "contract_base": cbase.group(1) if cbase else None,
         }
-    unknown = sorted({d for t in tickets.values() for d in t["deps"] if d not in tickets})
-    return {"orch": orch, "tickets": tickets, "order": list(keys), "external_deps": unknown}
+    for key in keys:
+        unknown = [d for d in tickets[key]["deps"] if d not in tickets]
+        if unknown:
+            raise Refused(f"{key}: depends_on names {', '.join(unknown)}, not in --tickets — add it to the "
+                          "fleet, or remove it from depends_on once it is merged")
+    return {"orch": orch, "tickets": tickets, "order": list(keys), "external_deps": []}
 
 
 # --------------------------------------------------------------------------- derivation
@@ -310,7 +346,7 @@ def fleet_graph(S):
 def classes(S, key, paths):
     out = set(S["tickets"][key]["classes_declared"])
     for cls, globs in sorted(S["orch"].get("serial_classes", {}).items()):
-        if paths and any(matches(p, as_list(globs)) for p in paths):
+        if paths and any(overlaps(p, g) for p in paths for g in as_list(globs)):
             out.add(cls)
     return out
 
@@ -399,24 +435,64 @@ def plan(S):
             acts[k] = ("RUNNING", s.lower())
         elif any(st[d] == "ABANDONED" for d in deps[k]):
             acts[k] = ("BLOCKED", "a dependency was abandoned")
-    if S["external_deps"]:
-        for k in S["order"]:
-            ext = [d for d in T[k]["deps"] if d not in T]
-            if ext and k not in acts:
-                acts[k] = ("WAIT", f"depends on {', '.join(ext)} outside this fleet — merge it first")
+    def clashes(k, skip, writers):
+        """(writer, reason) for every writer k may not build beside; `skip` is k's own stack base."""
+        mine, out = fs(k), []
+        for w in writers:
+            if w == k or w in skip:
+                continue
+            other = fs(w)
+            shared_cls = sorted(classes(S, k, T[k]["paths"]) & classes(S, w, T[w]["paths"]))
+            if mine is None:
+                out.append((w, f"own change list unknown ({T[k]['paths_why']})"))
+            elif other is None:
+                out.append((w, f"{w}'s change list unknown"))
+            elif shared_cls:
+                out.append((w, f"class {', '.join(shared_cls)}"))
+            else:
+                subst = substantive(mine | other)
+                shared = sorted({p for p in mine for q in other
+                                 if (p in subst or q in subst) and overlaps(p, q)})
+                if shared:
+                    out.append((w, f"shared {', '.join(shared[:2])}" + (f" +{len(shared) - 2}" if len(shared) > 2 else "")))
+        return out
 
-    # interrupted runs resume first; they already hold their worktree
-    for k in S["order"]:
-        p = stack_parent(k) if k not in acts else None
+    def wait_line(clash):
+        w, why = clash[0]
+        n = len({x for x, _ in clash})
+        return ("WAIT", f"{why} with {w}" + (f" (+{n - 1} more)" if n > 1 else ""))
+
+    # The writers already holding files: building, an unmerged PR, or parked with a branch.
+    writers = [k for k in S["order"] if unmerged_writer(st[k], T[k])]
+    n_build = sum(1 for k in T if st[k] == "BUILDING")
+    n_plan = sum(1 for k in T if st[k] == "PLANNING")
+
+    # Interrupted runs resume first — under the same caps and the same overlap check as an admission.
+    # An interrupted build holds its files whether it resumes now or waits.
+    for k in sorted((k for k in T if k not in acts and st[k] in ("INTERRUPTED_BUILD", "INTERRUPTED_PLAN")),
+                    key=lambda k: key[k]):
+        p = stack_parent(k)
         base = T[k].get("contract_base") or ((T[p]["branch"] or p) if p not in (None, "many") else "default")
-        if k not in acts and st[k] == "INTERRUPTED_BUILD":
+        if st[k] == "INTERRUPTED_PLAN":
+            if n_plan >= orch["k_plan"]:
+                acts[k] = ("WAIT", f"cap plan {n_plan}/{orch['k_plan']}")
+            else:
+                acts[k] = ("RESUME", f"plan | base {base} | interrupted (no runner, no Gate 2)")
+                st[k] = "PLANNING"
+                n_plan += 1
+            continue
+        skip = {p} | {w for w in T if T[w]["branch"] and T[w]["branch"] == T[k].get("contract_base")}
+        clash = clashes(k, skip, writers)
+        if clash:
+            acts[k] = wait_line(clash)
+        elif n_build >= orch["k_build"]:
+            acts[k] = ("WAIT", f"cap build {n_build}/{orch['k_build']}")
+        else:
             acts[k] = ("RESUME", f"build | base {base} | interrupted (no runner, no PR)")
             st[k] = "BUILDING"
-        elif k not in acts and st[k] == "INTERRUPTED_PLAN":
-            acts[k] = ("RESUME", f"plan | base {base} | interrupted (no runner, no Gate 2)")
-            st[k] = "PLANNING"
+            n_build += 1
+        writers.append(k)
 
-    n_plan = sum(1 for k in T if st[k] == "PLANNING")
     for k in sorted((k for k in T if k not in acts and st[k] == "PENDING"), key=lambda k: key[k]):
         parent = stack_parent(k)
         blockers = [d for d in deps[k] if st[d] not in ("MERGED", "PR_OPEN", "PARKED_WITH_PR")]
@@ -433,11 +509,8 @@ def plan(S):
             acts[k] = ("ADMIT", f"plan | base {base}")
             n_plan += 1
 
-    writers = [k for k in S["order"] if unmerged_writer(st[k], T[k])]
-    n_build = sum(1 for k in T if st[k] == "BUILDING")
     fleet_left = [k for k in T if st[k] not in ("MERGED", "ABANDONED", "PR_OPEN", "PARKED_WITH_PR")]
     for k in sorted((k for k in T if k not in acts and st[k] == "PLANNED"), key=lambda k: key[k]):
-        mine = fs(k)
         parent = stack_parent(k)
         blockers = [d for d in deps[k] if st[d] not in ("MERGED", "PR_OPEN", "PARKED_WITH_PR")]
         if blockers:
@@ -449,22 +522,7 @@ def plan(S):
         if "release" in classes(S, k, T[k]["paths"]) and any(o != k for o in fleet_left):
             acts[k] = ("WAIT", "release waits until every other ticket has a PR")
             continue
-        clash = []
-        for w in writers:
-            if w == k or w == parent:
-                continue
-            other = fs(w)
-            shared_cls = sorted(classes(S, k, T[k]["paths"]) & classes(S, w, T[w]["paths"]))
-            if mine is None:
-                clash.append((w, f"own change list unknown ({T[k]['paths_why']})"))
-            elif other is None:
-                clash.append((w, f"{w}'s change list unknown"))
-            elif shared_cls:
-                clash.append((w, f"class {', '.join(shared_cls)}"))
-            else:
-                shared = sorted(substantive(mine & other))
-                if shared:
-                    clash.append((w, f"shared {', '.join(shared[:2])}" + (f" +{len(shared) - 2}" if len(shared) > 2 else "")))
+        clash = clashes(k, {parent}, writers)
         holders = sorted({w for w, _ in clash})
         stackable = bool(clash) and (len(holders) == 1 and parent is None
                                      and k not in ancestors(clash[0][0])

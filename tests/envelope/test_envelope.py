@@ -1987,8 +1987,8 @@ class TestProof(unittest.TestCase):
         self.repo = self.tmp / "repo"
         (self.repo / "pkg").mkdir(parents=True)
         (self.repo / "tests").mkdir()
-        (self.repo / "pkg" / "__init__.py").write_text(BASE_PKG)
-        (self.repo / "tests" / "__init__.py").write_text("")
+        (self.repo / "pkg" / "__init__.py").write_text(BASE_PKG, encoding="utf-8")
+        (self.repo / "tests" / "__init__.py").write_text("", encoding="utf-8")
         (self.repo / "tests" / "test_old.py").write_text(
             "import unittest\nfrom pkg import old\n"
             "class Old(unittest.TestCase):\n    def test_old(self):\n        self.assertEqual(old(), 1)\n")
@@ -2008,17 +2008,17 @@ class TestProof(unittest.TestCase):
         for rel, text in files.items():
             path = self.repo / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
+            path.write_text(text, encoding="utf-8")
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "head")
 
     def run_proof(self, command, guards="none", config=None):
         doc = self.tmp / "PROJ-1.work.md"
-        doc.write_text(PROOF_DOC.format(command=command, guards=guards))
+        doc.write_text(PROOF_DOC.format(command=command, guards=guards), encoding="utf-8")
         args = ["proof.py", "run", str(doc), "--base", self.base, "--repo", str(self.repo)]
         if config is not None:
             cfg = self.tmp / "harness.json"
-            cfg.write_text(json.dumps(config))
+            cfg.write_text(json.dumps(config), encoding="utf-8")
             args += ["--config", str(cfg)]
         buf = io.StringIO()
         with redirect_stdout(buf):
@@ -2130,7 +2130,7 @@ class TestProof(unittest.TestCase):
             self.assertEqual(self.counts(out)["proving test(s)"], 1)
             self.assertEqual(self.counts(out)["could-not-run"], 1)
         doc = self.tmp / "empty.work.md"
-        doc.write_text("# PROJ-1\n\n## Phase 2 — Design\n\nno command here\n")
+        doc.write_text("# PROJ-1\n\n## Phase 2 — Design\n\nno command here\n", encoding="utf-8")
         buf = io.StringIO()
         with redirect_stdout(buf):
             status = proof.main(["proof.py", "run", str(doc), "--base", self.base, "--repo", str(self.repo)])
@@ -2538,6 +2538,59 @@ class TestSchedPlan(unittest.TestCase):
         out, _ = r.run("plan", prs=[{"number": 3, "state": "MERGED", "headRefName": "feat/PROJ-1-x"}])
         self.assertIn("DONE | pr #3 merged | cleanup worktree", sched_line(out, "PROJ-1"))
 
+    def test_a_directory_or_glob_entry_conflicts_with_every_file_under_it(self):
+        for area in ("`src/auth/`", "`src/auth/*`", "`src/auth/**`", "`src/auth`"):
+            with self.subTest(area=area):
+                r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": []})
+                r.plan_doc("PROJ-1", [area])
+                r.plan_doc("PROJ-2", ["src/auth/login.py"])
+                r.plan_doc("PROJ-3", ["src/billing/pay.py"])
+                out, _ = r.run("plan", "--running", "PROJ-1=build")
+                self.assertIn("WAIT | shared", sched_line(out, "PROJ-2"))
+                self.assertIn("ADMIT | build", sched_line(out, "PROJ-3"))
+        self.assertTrue(ms.overlaps("src/*.py", "src/a/*"), "two areas sharing a prefix overlap")
+        self.assertFalse(ms.overlaps("src/auth/", "src/authz.py"))
+
+    def test_a_directory_entry_takes_the_serial_class_of_a_file_under_it(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["src/contract.py"])
+        r.plan_doc("PROJ-2", ["`src/`"])
+        out, _ = r.run("plan", "--running", "PROJ-1=build")
+        self.assertIn("WAIT |", sched_line(out, "PROJ-2"))
+        out, code = r.run("explain", "PROJ-2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("classes contract-bump", out)
+
+    def test_interrupted_builds_resume_under_the_cap_and_never_beside_an_overlap(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": [], "PROJ-4": []})
+        r.plan_doc("PROJ-1", ["x.py"], branch="feat/PROJ-1-a")
+        r.plan_doc("PROJ-2", ["x.py"], branch="feat/PROJ-2-b")
+        r.plan_doc("PROJ-3", ["y.py"], branch="feat/PROJ-3-c")
+        r.plan_doc("PROJ-4", ["z.py"], branch="feat/PROJ-4-d")
+        out, _ = r.run("plan")
+        self.assertIn("RESUME | build", sched_line(out, "PROJ-1"))
+        self.assertIn("WAIT | shared x.py with PROJ-1", sched_line(out, "PROJ-2"))
+        self.assertIn("RESUME | build", sched_line(out, "PROJ-3"))
+        self.assertIn("WAIT | cap build 2/2", sched_line(out, "PROJ-4"))
+        self.assertEqual(out.count("RESUME | build"), 2, out)
+
+    def test_an_interrupted_build_holds_its_files_against_a_new_admission(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["x.py"], branch="feat/PROJ-1-a")
+        r.plan_doc("PROJ-2", ["x.py"])
+        out, _ = r.run("plan")
+        self.assertIn("RESUME | build", sched_line(out, "PROJ-1"))
+        self.assertIn("WAIT | shared x.py with PROJ-1", sched_line(out, "PROJ-2"))
+
+    def test_interrupted_plans_resume_under_the_plan_cap(self):
+        keys = {f"PROJ-{i}": [] for i in range(1, 5)}
+        r = SchedRepo(self, keys)
+        for k in keys:
+            r.plan_doc(k, ["a.py"], gate2=False)
+        out, _ = r.run("plan")
+        self.assertEqual(out.count("RESUME | plan"), 3, out)
+        self.assertIn("WAIT | cap plan 3/3", sched_line(out, "PROJ-4"))
+
     def test_a_worktree_is_found_whatever_spelling_the_repo_path_has(self):
         # Windows hands tempfile a short 8.3 path while git prints the long one; a symlink reproduces the
         # same mismatch on every platform that can create one.
@@ -2593,6 +2646,15 @@ class TestSchedPlan(unittest.TestCase):
         out, code = SchedRepo(self, {"PROJ-1": ["PROJ-2"], "PROJ-2": ["PROJ-1"]}).run("plan")
         self.assertEqual(code, 2, out)
         self.assertIn("cycle", out)
+        out, code = SchedRepo(self, {"PROJ-1": ["PROJ-404"], "PROJ-2": []}).run("plan")
+        self.assertEqual(code, 2, out)
+        self.assertIn("PROJ-404, not in --tickets", out)
+        self.assertNotIn("ADMIT", out, "a refusal admits nothing")
+
+    def test_a_change_list_without_a_separator_row_keeps_its_first_row(self):
+        doc = sched_doc("PROJ-1", ["src/a.py", "src/b.py"]).replace(
+            "|--------|-----------|------------------------------------|----------------|-----|\n", "")
+        self.assertEqual(ms.change_list(doc)[0], ["src/a.py", "src/b.py"])
 
     def test_collect_lists_deferred_blocks_in_merge_order(self):
         r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})

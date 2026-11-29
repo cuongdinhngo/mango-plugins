@@ -10,7 +10,7 @@ the lifecycle has not already decided: `autorun` holds every gate, exactly as it
 
 ```
 TICKET <KEY> · STAGE plan|build · WORKTREE <absolute path> · BASE <branch>
-HANDOVER <the human's verbatim grant>          (build only)
+HANDOVER <the human's verbatim grant>
 SEATS <seat flags or none> · DEFER <comma-separated globs or none>
 ```
 
@@ -21,10 +21,10 @@ SEATS <seat flags or none> · DEFER <comma-separated globs or none>
    `<WORKTREE>`, never under the main checkout or `${CLAUDE_PROJECT_DIR}`. In PowerShell, start with
    `Set-Location <WORKTREE>;` instead. Where `python3` is missing or is the Windows Store stub, run every
    script `autorun` names with `py -3` or `python`.
-2. Invoke `/mango:autorun` with the Skill tool:
-   - STAGE plan → `<KEY> --until g2 --base <BASE> --defer <DEFER>` plus the seat flags;
-   - STAGE build → `<KEY> --resume --base <BASE> --defer <DEFER>` plus the seat flags, and give it the
-     HANDOVER text as its handover authorisation, verbatim.
+2. Invoke `/mango:autorun` with the Skill tool, HANDOVER verbatim as its handover authorisation
+   in both stages:
+   - STAGE plan → `<KEY> --until g2 --base <BASE> --defer <DEFER>` plus the seat flags (it pushes nothing);
+   - STAGE build → `<KEY> --resume --base <BASE> --defer <DEFER>` plus the seat flags.
 3. **Never return while an agent you dispatched is still running** — the review seats and the
    implementer may run in the background; wait for each one's result before the next step.
 4. Follow `autorun` to its end. When it stops, it has written a `PARK:` line under the working doc's

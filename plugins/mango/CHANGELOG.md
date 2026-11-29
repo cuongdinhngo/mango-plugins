@@ -35,7 +35,15 @@ what builds together; a ticket that needs a human parks and frees its slot. It n
   the Gate-2 change list and the worktrees — no state file, no lock file. Build admission: dependencies
   must have a PR; a shared substantive file or `serial_class` with a writer → stack on it when it has an
   open PR, else wait; K caps the builds (default 2). A change-list row that names no path makes the
-  ticket's file set **unknown**, and unknown never builds beside another writer.
+  ticket's file set **unknown**, and unknown never builds beside another writer. A directory
+  (`src/auth/`) or glob (`src/auth/*`) entry covers every file under it, for overlap and for
+  `serial_classes`. An interrupted run resumes under the same K caps and overlap check as an admission,
+  and holds its files while it waits. A `depends_on` key outside `--tickets` is refused (exit 2).
+  (Found in PR review: before these, a directory entry read as disjoint from the files under it, three
+  interrupted builds on one file all resumed past K = 2, and an out-of-fleet dependency waited forever.)
+- **The plan stage gets the handover too.** `--until g2` binds the run contract, whose
+  `handover-authorisation` field must not be empty, so `orchestrate` passes the grant to every runner;
+  the plan stage still pushes nothing.
 - **Added (counted line): `PARK:`**, parsed by `check_lines.py`; never required. `autorun` writes it as
   `Session status` → **Blocked on:** on every stop.
 - **Changed (`autorun`):** `--until g2`, `--resume`, `--base <branch>` and `--defer <globs>` for the
@@ -89,7 +97,7 @@ what builds together; a ticket that needs a human parks and frees its slot. It n
   self-tests; one was vacuous on the first run (its wrong transcript also named the admitted ticket) and
   was fixed before any dispatch.
 - **Size:** the full-run words are unchanged at 34,447 — nothing here loads in a `solve` run.
-  `orchestrate` 1,506 words, `ticket-runner` 449. `maturity.md` 979 → 1036 for the Experimental entry;
+  `orchestrate` 1,515 words, `ticket-runner` 448. `maturity.md` 979 → 1036 for the Experimental entry;
   `tests/eval/README.md` 133 → 134 lines for the fixture row.
 - **Not yet shown:** no real fleet has run. Track O's next phase is three real fleets recorded as
   aggregate rows.
