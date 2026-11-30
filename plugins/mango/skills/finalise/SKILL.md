@@ -229,6 +229,11 @@ goes through `config.tracker.cli` — **never** an MCP.
    the outward actions is **not** a ratification of a claim, and an unratified claim is written nowhere.
 7. **Execute only approved actions.** For each approved action, run it. All tracker writes use
    `config.tracker.cli`; in local mode there are none to run. After each, report what happened.
+
+   **Test the head you push.** Before every push of the ticket branch, if `git rev-parse HEAD^{tree}`
+   differs from the tree `config.test_command` last passed on, run it at HEAD. Red → **do not push**: fix
+   and re-run, or `PARK: gate-red` under `autorun`. Quote command, SHA and exit status in the PR body or
+   the run's output, never a tracked file. Step 1's exemption spares a re-review, never this run.
 8. **Draft follow-up tickets** for every deferred (⚠) matrix row, so nothing silently drops.
 9. **Cost ledger — completeness gate (content, not just row count), then the descriptive summary (dispatch-only).**
    Before surfacing the summary, enforce the **ledger-completeness check** — the ledger's *teeth*, and a

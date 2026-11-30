@@ -9,7 +9,8 @@ happen next. The skill performs every action. The same repo state gives byte-ide
            every ticket's derived state and the next action for each (`SCHED:` lines, `FLEET:` line)
   explain  <KEY> --tickets K… [same options]      why <KEY> is where it is
   order    --tickets K… [--prs FILE]               `MERGE ORDER:` over dependencies and stacks
-  waves    --tickets K… [--k-build N]              a preview: waves if every admitted ticket finished in turn
+  waves    --tickets K… [--prs FILE] [--k-build N] a preview: `PREFLIGHT:` lines, then waves if every admitted
+                                                   ticket finished in turn
   recheck  --tickets K… [--prs FILE] [--default B] for each open PR, the files `main` changed that it also touches
   collect  --tickets K… [--prs FILE]               the deferred bookkeeping blocks of merged tickets, in merge order
 
@@ -23,7 +24,11 @@ list, and its worktree. A mutex class is held by a ticket that is BUILDING or ha
 Build admission reads the Gate-2 change list's `File/area` cells. A row with no path makes the ticket's
 file set UNKNOWN, and UNKNOWN conflicts with every other writer — it is never treated as disjoint.
 
-Exit codes: 0 ok · 2 refused (a ticket file or `depends_on` key missing, an unknown dependency, a cycle)
+A dependency outside --tickets is read from repo evidence only: a MERGED PR in the snapshot satisfies it, and
+a dependency whose own `depends_on` lists the ticket (its parent epic) is ignored; each prints an `EXTERNAL:`
+line. Anything else is refused.
+
+Exit codes: 0 ok · 2 refused (a ticket file or `depends_on` key missing, an unsettled dependency, a cycle)
 · 3 not checkable (git unreadable) · 1 usage.
 """
 
@@ -305,12 +310,37 @@ def observe(repo, keys, prs, running, overrides):
                    "base": pr.get("baseRefName"), "head": pr.get("headRefName")} if pr else None,
             "running": running.get(key), "contract_base": cbase.group(1) if cbase else None,
         }
+    external = []
     for key in keys:
-        unknown = [d for d in tickets[key]["deps"] if d not in tickets]
-        if unknown:
-            raise Refused(f"{key}: depends_on names {', '.join(unknown)}, not in --tickets — add it to the "
-                          "fleet, or remove it from depends_on once it is merged")
-    return {"orch": orch, "tickets": tickets, "order": list(keys), "external_deps": []}
+        for dep in tickets[key]["deps"]:
+            if dep in tickets:
+                continue
+            how = external_dep(repo, cfg["tickets_dir"], dep, key, pr_list)
+            if how is None:
+                raise Refused(f"{key}: depends_on names {dep}, not in --tickets — it has no merged PR and is not "
+                              f"{key}'s parent epic; add it to the fleet, or merge it first")
+            external.append((key, dep, how))
+    return {"orch": orch, "tickets": tickets, "order": list(keys), "external_deps": external}
+
+
+def external_dep(repo, tickets_dir, dep, key, pr_list):
+    """Why an out-of-fleet dependency does not hold <key> back, or None when nothing shows it is settled.
+    Only repo evidence counts: a MERGED PR in the snapshot, or the dependency's own ticket listing <key> in
+    its `depends_on` (an epic waits on its children; a child naming its epic is a parent link, not a
+    prerequisite). A `status:` field is never read — a ticket's own claim is not evidence."""
+    merged = sorted((p for p in pr_list if str(p.get("state", "")).upper() == "MERGED"
+                     and re.search(rf"(^|[/_-]){re.escape(dep)}([_-]|$)", p.get("headRefName", ""))),
+                    key=lambda p: str(p.get("number")))
+    if merged:
+        return f"satisfied | pr #{merged[0].get('number')} merged"
+    tfile = ticket_file(repo, tickets_dir, dep)
+    if tfile and key in as_list(frontmatter(read_text(tfile) or "").get("depends_on")):
+        return f"ignored | parent epic (its depends_on lists {key})"
+    return None
+
+
+def external_lines(S):
+    return [f"EXTERNAL: {key} → {dep} | {how}" for key, dep, how in S["external_deps"]]
 
 
 # --------------------------------------------------------------------------- derivation
@@ -597,7 +627,7 @@ def fleet_line(S, st):
 def cmd_plan(S, as_json, only=None):
     st0 = derive(S)
     st, acts, bl, deps = plan(S)
-    lines = [fleet_line(S, st0)]
+    lines = [fleet_line(S, st0)] + ([] if only else external_lines(S))
     for k in S["order"]:
         if only and k != only:
             continue
@@ -631,7 +661,7 @@ def cmd_order(S):
     return 0
 
 
-def cmd_waves(S):
+def cmd_waves(S, repo):
     """Preview only: each admitted ticket is assumed to finish within its wave. Files come from the
     Gate-2 change list when present, else the `touches` frontmatter, else they are unknown — and an
     unknown set is shown, never counted as disjoint in a real admission."""
@@ -662,11 +692,35 @@ def cmd_waves(S):
         done |= set(wave)
         waves.append(wave)
     unknown = [k for k in S["order"] if files[k] is None]
+    for line in preflight_lines(S, repo) + external_lines(S):
+        print(line)
     for i, w in enumerate(waves, 1):
         print(f"WAVE {i}: {' + '.join(w)}")
     print(f"WAVES: {len(T)} tickets | {len(waves)} waves | K {orch['k_build']} | "
           f"{len(unknown)} with unknown files" + (f" ({', '.join(unknown)} — estimate only)" if unknown else ""))
     return 0
+
+
+def preflight_lines(S, repo):
+    """What would stop or slow an unattended fleet, read before the human leaves. Reads only."""
+    orch, out = S["orch"], []
+    repo = os.path.abspath(repo)
+    wt = os.path.normpath(os.path.join(repo, orch["worktree_dir"]))
+    try:
+        rel = os.path.relpath(wt, repo)
+    except ValueError:                      # Windows: another drive is outside the repo
+        rel = wt
+    if rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel):
+        out.append("PREFLIGHT: worktree_dir | ok | outside the repo")
+    else:
+        code, _ = git(repo, "check-ignore", "-q", "--no-index", repo_path(rel) + "/probe")
+        out.append("PREFLIGHT: worktree_dir | ok | git-ignored" if code == 0 else
+                   f"PREFLIGHT: worktree_dir | STOP | {repo_path(rel)}/ is not git-ignored — add it to .gitignore, "
+                   "or set orchestrate.worktree_dir outside the repo")
+    out.append("PREFLIGHT: worktree_setup | ok | set" if orch.get("worktree_setup") else
+               "PREFLIGHT: worktree_setup | WARN | unset — a fresh worktree has no installed dependencies, so each "
+               "runner installs them itself or its first gate run fails on the environment")
+    return out
 
 
 def cmd_recheck(S, repo, default):
@@ -803,7 +857,7 @@ def main(argv):
         if cmd == "order":
             return cmd_order(S)
         if cmd == "waves":
-            return cmd_waves(S)
+            return cmd_waves(S, o["repo"])
         if cmd == "recheck":
             return cmd_recheck(S, o["repo"], o["default"])
         return cmd_collect(S, o["repo"])
