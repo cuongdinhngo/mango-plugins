@@ -439,13 +439,16 @@ def write(spec, repo=None):
                     f"spec. Supplied: {fields['check']}  Generated: {canon[cid]}"
                 ])
             fields["check"] = canon[cid]
-            fields["statement"] = fields["statement"] or FLOOR[cid]
-            fields["origin"] = fields["origin"] or "floor"
             if not fields["derived-by"]:
                 fields["derived-by"] = (
                     f"git rev-parse --verify -q {header['remote']}/{BASE_RE.match(header['base']).group('branch')}"
                     if cid == "TREE-COMPARISON" else "git rev-parse HEAD"
                 )
+        # Derivable from the id alone: a floor id is shipped, so its statement and origin are too; any other
+        # id is the agent's. A value the spec does give is kept, and validation judges it.
+        if cid in FLOOR:
+            fields["statement"] = fields["statement"] or FLOOR[cid]
+        fields["origin"] = fields["origin"] or ("floor" if cid in FLOOR else "agent")
         derived_by = fields.get("derived-by", "")
         if derived_by and derived_by != AGENT_CLAIM and not UNBOUND_RE.search(derived_by):
             status, output = sh(derived_by, repo=repo)
@@ -459,7 +462,9 @@ def write(spec, repo=None):
             raise ContractError(
                 [f"floor condition {cid} is missing from the spec — it is shipped, not authored"]
             )
-    return render(header, conditions)
+    text = render(header, conditions)
+    validate(text, "t0")    # never emit a contract this script's own validation would refuse
+    return text
 
 
 # --------------------------------------------------------------------------- bind

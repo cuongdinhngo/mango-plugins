@@ -1084,6 +1084,33 @@ class TestWriteDerivesValues(unittest.TestCase):
         with self.assertRaises(rc.ContractError):
             rc.write({"conditions": [{"id": "PR-EXISTS"}]}, repo=self.tmp)
 
+    def minimal_spec(self, conditions):
+        return {"key": "PROJ-1", "started": "t", "plugin-version": "1", "plugin-path": "p", "repo": "r",
+                "base": "main", "branch": "feat/PROJ-1-x", "remote": "origin", "merge-strategy": "squash",
+                "reviewer": "on", "challenger": "on", "handover-authorisation": "push feat/PROJ-1-x, open the PR",
+                "call-ceiling": "unknown", "per-call-estimate": "unknown", "ceiling-source": "none",
+                "token-budget": "unknown", "conditions": conditions}
+
+    def test_a_contract_written_from_a_spec_without_origins_parses(self):
+        # Field case: the run contract refused its own written contract (PR-EXISTS and an agent condition
+        # had no origin), and the runner hand-edited it.
+        new_repo(self.tmp)
+        text = rc.write(self.minimal_spec([
+            {"id": "PR-EXISTS", "check": "gh pr view feat/PROJ-1-x", "derived-by": rc.AGENT_CLAIM},
+            {"id": "TREE-COMPARISON", "value": "UNBOUND ${CHANGED_PATHS}"},
+            {"id": "LOCAL-HEAD-PUSHED"},
+            {"id": "PROVING-TEST", "statement": "the proving test passes", "check": "UNBOUND ${TEST_CMD}",
+             "derived-by": rc.AGENT_CLAIM}]), repo=self.tmp)
+        rc.validate(text, "t0")
+        self.assertIn("statement: the PR exists and its state is readable", text)
+
+    def test_write_never_emits_a_contract_its_own_validation_refuses(self):
+        new_repo(self.tmp)
+        with self.assertRaises(rc.ContractError):
+            rc.write(self.minimal_spec([
+                {"id": "PR-EXISTS", "origin": "agent", "check": "gh pr view 1", "derived-by": rc.AGENT_CLAIM},
+                {"id": "TREE-COMPARISON"}, {"id": "LOCAL-HEAD-PUSHED"}]), repo=self.tmp)
+
 
 
 
@@ -2650,6 +2677,65 @@ class TestSchedPlan(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("PROJ-404, not in --tickets", out)
         self.assertNotIn("ADMIT", out, "a refusal admits nothing")
+
+    def out_of_fleet(self, r, key, deps):
+        Path(r.dir, "docs", "tickets", f"{key}.md").write_text(
+            f"---\ndepends_on: [{', '.join(deps)}]\n---\n# {key}\n", encoding="utf-8")
+        git(r.dir, "add", "-A")
+        git(r.dir, "commit", "-q", "-m", key)
+
+    def test_a_chain_under_its_parent_epic_is_planned_not_refused(self):
+        # A breakdown writes the epic into every child's depends_on and the children into the epic's.
+        r = SchedRepo(self, {"PROJ-1": ["PROJ-0"], "PROJ-2": ["PROJ-1"], "PROJ-3": ["PROJ-2"]})
+        self.out_of_fleet(r, "PROJ-0", ["PROJ-1", "PROJ-2", "PROJ-3"])
+        out, code = r.run("plan")
+        self.assertEqual(code, 0, out)
+        self.assertIn("EXTERNAL: PROJ-1 → PROJ-0 | ignored | parent epic (its depends_on lists PROJ-1)", out)
+        self.assertIn("ADMIT | plan | base default", sched_line(out, "PROJ-1"))
+        self.assertIn("WAIT | depends on PROJ-1", sched_line(out, "PROJ-2"))
+        self.assertIn("WAIT | depends on PROJ-2", sched_line(out, "PROJ-3"))
+        r.plan_doc("PROJ-1", ["a.py"], branch="feat/PROJ-1-x")
+        out, _ = r.run("plan", prs=[{"number": 5, "state": "OPEN", "headRefName": "feat/PROJ-1-x"}])
+        self.assertIn("ADMIT | plan | base feat/PROJ-1-x", sched_line(out, "PROJ-2"), "a chain runs as stacks")
+
+    def test_an_out_of_fleet_dependency_with_a_merged_pr_is_satisfied(self):
+        r = SchedRepo(self, {"PROJ-2": ["PROJ-1"]})
+        self.out_of_fleet(r, "PROJ-1", [])
+        prs = [{"number": 4, "state": "CLOSED", "headRefName": "feat/PROJ-1-old"},
+               {"number": 9, "state": "MERGED", "headRefName": "feat/PROJ-1-x"}]
+        out, code = r.run("plan", prs=prs)
+        self.assertEqual(code, 0, out)
+        self.assertIn("EXTERNAL: PROJ-2 → PROJ-1 | satisfied | pr #9 merged", out)
+        self.assertIn("ADMIT | plan | base default", sched_line(out, "PROJ-2"))
+
+    def test_an_unsettled_out_of_fleet_dependency_is_still_refused(self):
+        for prs in ([], [{"number": 9, "state": "OPEN", "headRefName": "feat/PROJ-1-x"}],
+                    [{"number": 9, "state": "CLOSED", "headRefName": "feat/PROJ-1-x"}]):
+            with self.subTest(prs=prs):
+                r = SchedRepo(self, {"PROJ-2": ["PROJ-1"]})
+                self.out_of_fleet(r, "PROJ-1", ["PROJ-7"])     # lists another ticket, not PROJ-2
+                Path(r.dir, "docs", "tickets", "PROJ-1.md").write_text(
+                    "---\ndepends_on: [PROJ-7]\nstatus: done\n---\n# PROJ-1\n", encoding="utf-8")
+                out, code = r.run("plan", prs=prs)
+                self.assertEqual(code, 2, out)
+                self.assertIn("PROJ-1, not in --tickets", out)
+                self.assertNotIn("ADMIT", out, "a `status:` claim or an unmerged PR settles nothing")
+
+    def test_waves_prints_the_preflight_before_the_human_leaves(self):
+        r = SchedRepo(self, {"PROJ-1": []})
+        out, code = r.run("waves")
+        self.assertEqual(code, 0, out)
+        self.assertIn("PREFLIGHT: worktree_dir | STOP | .worktrees/ is not git-ignored", out)
+        self.assertIn("PREFLIGHT: worktree_setup | WARN | unset", out)
+        Path(r.dir, ".gitignore").write_text(".worktrees/\n", encoding="utf-8")
+        out, _ = r.run("waves")
+        self.assertIn("PREFLIGHT: worktree_dir | ok | git-ignored", out)
+        outside = {**SCHED_HARNESS, "orchestrate": {**SCHED_HARNESS["orchestrate"], "worktree_dir": "../fleet-wt",
+                                                     "worktree_setup": "true"}}
+        Path(r.dir, ".harness.json").write_text(json.dumps(outside), encoding="utf-8")
+        out, _ = r.run("waves")
+        self.assertIn("PREFLIGHT: worktree_dir | ok | outside the repo", out)
+        self.assertIn("PREFLIGHT: worktree_setup | ok | set", out)
 
     def test_a_change_list_without_a_separator_row_keeps_its_first_row(self):
         doc = sched_doc("PROJ-1", ["src/a.py", "src/b.py"]).replace(

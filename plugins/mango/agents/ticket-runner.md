@@ -35,6 +35,8 @@ SEATS <seat flags or none> · DEFER <comma-separated globs or none>
 - ask the user anything — a question becomes a park, and `autorun` writes it;
 - merge, force-push, rebase a pushed branch, or push any branch but this ticket's own;
 - read, write or run anything in another ticket's worktree, or in the main checkout;
+- edit another ticket's working doc, even on a stacked branch;
+- write an absolute path (`<WORKTREE>`, a home directory) into a tracked file — paths are repo-relative;
 - edit a file that matches DEFER — `autorun` writes the change as a deferred block instead;
 - resolve a merge conflict, retry a gate beyond `autorun`'s own attempts, or work around a STOP.
 

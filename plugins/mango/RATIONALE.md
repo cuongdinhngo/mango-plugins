@@ -558,3 +558,18 @@ hidden.
 - The link to the lifecycle is one data line, `Spec: <path>`, which `design` records as evidence.
   The spec skills never call a lifecycle skill or create a ticket: a user may write a spec for an epic,
   a ticket or neither, and coupling them would force one shape on every project.
+
+## orchestrate — why the first real fleet never reached the scheduler (v1.25.1)
+
+- The batch was the first three tickets of one epic breakdown, a strict chain. A breakdown writes the
+  epic into each child's `depends_on` and the children into the epic's; 1.25.0 refused every dependency
+  outside `--tickets`, so the parent link read as an unknown prerequisite and `waves` exited 2.
+- The skill also sent a chain to `autorun`, so even without the refusal the fleet would not have run.
+  The scheduler already stacks a dependent on its parent's open PR; only the routing line was wrong.
+- `.worktrees/` was not ignored, which the skill met only at the full run, after the human had left.
+  The worktrees went outside the repo by hand; `worktree_dir` now allows that, and `--plan-only` shows it.
+- One PR's head was red while its body said green: `GATE GREEN` ran before three bookkeeping commits,
+  one of which wrote the worktree's absolute home path into DISCLOSURE, and a tracked-file test rejected
+  it. CI did not run because the project's CI triggered only on PRs to the default branch.
+- The orchestrator recorded the human's earlier "make the necessary decisions" as the answer to a park;
+  the host's auto-mode classifier denied the write. mango had no rule against it.

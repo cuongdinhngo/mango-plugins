@@ -3740,7 +3740,7 @@ def validate_orchestrate():
         calls = re.findall(r"git\(\s*\w+\s*,\s*(?:\"-c\"\s*,\s*\"[^\"]+\"\s*,\s*)?\"([a-z-]+)\"(?:\s*,\s*\"([a-z-]+)\")?", src)
         check(bool(calls), "orchestrate: cannot find mango_sched.py's git calls")
         for sub, arg in calls:
-            ok = sub in ("rev-parse", "merge-base", "diff") or (sub == "worktree" and arg == "list")
+            ok = sub in ("rev-parse", "merge-base", "diff", "check-ignore") or (sub == "worktree" and arg == "list")
             check(ok, f"orchestrate: mango_sched.py runs `git {sub} {arg}`, which is not a read — the scheduler "
                       "reports; the skill performs every action")
         check("UNKNOWN conflicts with every other writer" in src,

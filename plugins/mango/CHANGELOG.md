@@ -5,6 +5,44 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.25.1] — 2026-11-30
+
+**The fleet runner reaches its tick loop on a real project, and a pushed head is tested.** The first
+anchor-project fleet (three chained tickets from one epic breakdown) never ran `orchestrate`: the
+scheduler refused it at the first step, and the tickets ran as hand-stacked `autorun`s. One of the three
+PRs then shipped a head whose tests were red while its body said green. Aggregate facts only.
+
+- **Fixed (`mango_sched.py`): an out-of-fleet dependency is classified, not refused.** A merged PR in
+  the snapshot satisfies it; a dependency whose own `depends_on` lists the ticket (its parent epic, as a
+  breakdown writes it) is ignored. Each prints `EXTERNAL: <KEY> → <dep> | satisfied|ignored | <why>`.
+  Anything else — no PR, an open or closed PR, a `status: done` field — is still refused (exit 2); a
+  ticket's own claim is never evidence.
+- **Added (`mango_sched.py waves`): `PREFLIGHT:` lines**, read-only: whether `worktree_dir` is
+  git-ignored or outside the repo (`STOP` otherwise), and whether `worktree_setup` is set (`WARN`: every
+  runner's first gate run in the field was red on a fresh worktree's missing dependencies). `--plan-only`
+  passes the PR snapshot and names them first, and a full run stops on `STOP` before the handover.
+  `validate.py` admits `git check-ignore` as a read.
+- **Changed (`orchestrate`):** a chain is no longer sent to `autorun`; it runs as successive stacks, one
+  runner at a time, keeping the inbox, `MERGE ORDER` and `FLEET ROW`. `worktree_dir` may sit outside the
+  repo, where it needs no ignore rule. A grant given before a park — the handover, or an earlier "decide as
+  needed" — never answers it; only the inbox reply does (the field run's orchestrator tried, and a host
+  classifier, not mango, stopped it).
+- **Fixed (`finalise`): test the head you push.** The stale-review guard exempts bookkeeping commits from
+  re-review, and the field PR's bookkeeping commits wrote a home path a tracked-file test rejects, after
+  the gate ran. Before every push, a tree that differs from the last green one re-runs
+  `config.test_command`; red never pushes. `finalise` 3628 → 3696 words (ledger raised): the push step
+  is the only place the rule applies.
+- **Changed (`ticket-runner`):** never edit another ticket's working doc, even on a stacked branch;
+  never write an absolute path (the worktree, a home directory) into a tracked file. 448 → 476 words
+  (ledger raised): the worktree path is handed to the runner, so the rule belongs in its brief.
+- **Fixed (`run_contract.py`): `write` emitted a contract its own `validate` refused** (a floor condition
+  or an agent condition with no `origin`), and the field runner hand-edited it. `write` now derives the
+  origin from the id (floor id → `floor`, any other → `agent`) and the floor statement, and validates
+  its own output before emitting it.
+- **Not changed, and why:** CI on stacked PRs is the project's workflow (the how-to now names it); the
+  host's `subagent_tokens` figure, a distinct park reason for a "maintainer approves" AC, and a
+  want→how reclassification count wait for fleets 2–3 to show they recur.
+
 ## [1.25.0] — 2026-11-28
 
 **The fleet runner (Track O, Experimental): several tickets in one unattended session.** Each ticket
