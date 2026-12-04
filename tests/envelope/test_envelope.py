@@ -2754,6 +2754,136 @@ class TestSchedPlan(unittest.TestCase):
         self.assertLess(out.index("| PROJ-1 | row |"), out.index("| PROJ-2 | row |"))
 
 
+def sched_contract(r, key, base):
+    mango = Path(r.dir, ".worktrees", key, ".mango")
+    mango.mkdir(exist_ok=True)
+    Path(mango, f"run-contract-{key}.txt").write_text(
+        f"RUN CONTRACT v1\n  key: {key}\n  base: {base}\n", encoding="utf-8")
+
+
+class TestSchedLanes(unittest.TestCase):
+    """1.26.0 — an overlap stacks on the stack line that holds it instead of waiting for a human merge.
+    The fleet below is the second field fleet's shape: one parent and three siblings, every one of them
+    editing the same registry file, each planned on the parent's branch."""
+
+    def fleet(self, harness=None):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": ["PROJ-1"], "PROJ-3": ["PROJ-1"], "PROJ-4": ["PROJ-1"]},
+                      harness=harness)
+        r.plan_doc("PROJ-1", ["`src/cli.py`", "`src/anchor.py`"], branch="feat/PROJ-1-a")
+        r.plan_doc("PROJ-2", ["`src/cli.py`", "`src/records.py`"], branch="feat/PROJ-2-b")
+        r.plan_doc("PROJ-3", ["`src/cli.py`", "`src/stale.py`"], branch="feat/PROJ-3-c")
+        r.plan_doc("PROJ-4", ["`src/cli.py`", "`src/fit.py`"], branch="feat/PROJ-4-d")
+        for k in ("PROJ-2", "PROJ-3", "PROJ-4"):
+            sched_contract(r, k, "feat/PROJ-1-a@1111111")
+        return r
+
+    PR1 = {"number": 6, "state": "OPEN", "headRefName": "feat/PROJ-1-a", "baseRefName": "main"}
+    PR2 = {"number": 7, "state": "OPEN", "headRefName": "feat/PROJ-2-b", "baseRefName": "feat/PROJ-1-a"}
+    PR3 = {"number": 9, "state": "OPEN", "headRefName": "feat/PROJ-3-c", "baseRefName": "feat/PROJ-2-b"}
+
+    def test_a_sibling_stacks_on_the_open_pr_it_overlaps_instead_of_waiting_for_a_merge(self):
+        r = self.fleet()
+        out, code = r.run("plan", prs=[self.PR1, self.PR2])
+        self.assertEqual(code, 0, out)
+        self.assertIn("RESUME | build | base feat/PROJ-2-b | rebase from feat/PROJ-1-a@1111111 | stack on PROJ-2",
+                      sched_line(out, "PROJ-3"))
+        self.assertIn("WAIT | shared src/cli.py with PROJ-2 (+1 more)", sched_line(out, "PROJ-4"),
+                      "never beside a build in flight: it stacks once that build has its PR")
+        self.assertNotIn("WAITING ON YOU", out, "nothing here needs a human merge")
+
+    def test_the_next_sibling_stacks_on_the_new_top_of_the_line(self):
+        r = self.fleet()
+        out, _ = r.run("plan", prs=[self.PR1, self.PR2, self.PR3])
+        self.assertIn("RESUME | build | base feat/PROJ-3-c | rebase from feat/PROJ-1-a@1111111 | stack on PROJ-3",
+                      sched_line(out, "PROJ-4"))
+        out, _ = r.run("order", prs=[self.PR1, self.PR2, self.PR3])
+        self.assertIn("MERGE ORDER: PROJ-1 (#6) → PROJ-2 (#7) → PROJ-3 (#9)", out)
+        self.assertIn("MERGE HOW: merge commit, never squash — 2 PR(s) are stacked", out)
+
+    def test_the_stack_depth_cap_holds_and_the_wait_is_named_as_the_humans(self):
+        h = {**SCHED_HARNESS, "orchestrate": {**SCHED_HARNESS["orchestrate"], "max_stack_depth": 2}}
+        r = self.fleet(harness=h)
+        out, _ = r.run("plan", prs=[self.PR1, self.PR2, self.PR3])
+        self.assertIn("WAIT | shared src/cli.py with PROJ-2 (+1 more)", sched_line(out, "PROJ-4"))
+        self.assertIn("WAITING ON YOU: merge #7 (PROJ-2) → unblocks PROJ-4", out)
+        self.assertIn("WAITING ON YOU: merge #9 (PROJ-3) → unblocks PROJ-4", out)
+
+    def test_a_contract_base_whose_ticket_merged_is_never_resumed_on(self):
+        r = self.fleet()
+        merged = {**self.PR1, "state": "MERGED"}
+        pr2 = {**self.PR2, "baseRefName": "main"}
+        out, _ = r.run("plan", prs=[merged, pr2])
+        line = sched_line(out, "PROJ-3")
+        self.assertNotIn("base feat/PROJ-1-a", line.split("| rebase")[0], "the merged parent's branch is no base")
+        self.assertIn("RESUME | build | base feat/PROJ-2-b | rebase from feat/PROJ-1-a@1111111", line)
+        out, _ = r.run("plan", prs=[merged, {**pr2, "state": "MERGED"}])   # nothing open below: the default branch
+        self.assertIn("RESUME | build | base default | rebase from feat/PROJ-1-a@1111111", sched_line(out, "PROJ-3"))
+
+    def test_two_separate_stack_lines_still_wait(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": []})
+        r.plan_doc("PROJ-1", ["`src/a.py`"], branch="feat/PROJ-1-a")
+        r.plan_doc("PROJ-2", ["`src/b.py`"], branch="feat/PROJ-2-b")
+        r.plan_doc("PROJ-3", ["`src/a.py`", "`src/b.py`"])
+        prs = [{"number": 1, "state": "OPEN", "headRefName": "feat/PROJ-1-a", "baseRefName": "main"},
+               {"number": 2, "state": "OPEN", "headRefName": "feat/PROJ-2-b", "baseRefName": "main"}]
+        out, _ = r.run("plan", prs=prs)
+        self.assertIn("WAIT | shared src/a.py with PROJ-1 (+1 more)", sched_line(out, "PROJ-3"))
+        self.assertIn("WAITING ON YOU: merge #1 (PROJ-1) → unblocks PROJ-3", out)
+
+    def test_an_unknown_change_list_stacks_when_every_writer_is_on_one_line(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["`src/a.py`"], branch="feat/PROJ-1-a")
+        r.plan_doc("PROJ-2", ["the parser module"])
+        out, _ = r.run("plan", prs=[{"number": 1, "state": "OPEN", "headRefName": "feat/PROJ-1-a",
+                                     "baseRefName": "main"}])
+        self.assertIn("STACK | build on PROJ-1 | base feat/PROJ-1-a | own change list unknown",
+                      sched_line(out, "PROJ-2"))
+
+    def test_an_interrupted_build_with_no_contract_is_not_moved(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["`src/a.py`"], branch="feat/PROJ-1-a")
+        r.plan_doc("PROJ-2", ["`src/a.py`"], branch="feat/PROJ-2-b")
+        out, _ = r.run("plan", prs=[{"number": 1, "state": "OPEN", "headRefName": "feat/PROJ-1-a",
+                                     "baseRefName": "main"}])
+        self.assertIn("WAIT | shared src/a.py with PROJ-1 | no run contract to rebase from", sched_line(out, "PROJ-2"))
+
+    def test_waves_names_one_chain_in_disguise_and_separate_lanes(self):
+        r = self.fleet()
+        out, _ = r.run("waves")
+        self.assertIn("LANE 1: PROJ-1 → PROJ-2 → PROJ-3 → PROJ-4 | shared src/cli.py", out)
+        self.assertIn("LANES: 1 lane(s) for 4 ticket(s) | K 2 | one lane — no two builds run side by side", out)
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": []})
+        r.plan_doc("PROJ-1", ["`src/a.py`"])
+        r.plan_doc("PROJ-2", ["`src/a.py`"])
+        r.plan_doc("PROJ-3", ["`src/c.py`"])
+        out, _ = r.run("waves")
+        self.assertIn("LANE 1: PROJ-1 → PROJ-2 | shared src/a.py", out)
+        self.assertIn("LANE 2: PROJ-3", out)
+        self.assertIn("LANES: 2 lane(s) for 3 ticket(s) | K 2 | up to 2 build(s) side by side", out)
+
+    def test_the_shipped_template_change_list_is_read(self):
+        tpl = Path(ROOT, "plugins", "mango", "templates", "ticket.md").read_text(encoding="utf-8")
+        filled = re.sub(r"(\| Change \| File/area \|[^\n]*\n\|[-| ]+\|\n)\|[^\n]*\|",
+                        r"\1| add flag | `src/cli.py` | callers | C1 | 1/1 |", tpl, count=1)
+        self.assertNotEqual(filled, tpl, "the template's change-list table header moved; update this test")
+        self.assertEqual(ms.change_list(filled), (["src/cli.py"], None))
+        self.assertEqual(ms.change_list(tpl)[0], None, "the empty template is unknown, never empty")
+
+    def test_collect_skips_a_block_already_in_the_checkout(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        Path(r.dir, "docs", "LEDGER.md").write_text("| PROJ-1 | row |\n", encoding="utf-8")
+        git(r.dir, "add", "-A")
+        git(r.dir, "commit", "-q", "-m", "first collector")
+        r.plan_doc("PROJ-1", ["a.py"], branch="feat/PROJ-1-x", extra="```deferred docs/LEDGER.md\n| PROJ-1 | row |\n```")
+        r.plan_doc("PROJ-2", ["b.py"], branch="feat/PROJ-2-y", extra="```deferred docs/LEDGER.md\n| PROJ-2 | row |\n```")
+        prs = [{"number": 7, "state": "MERGED", "headRefName": "feat/PROJ-1-x"},
+               {"number": 8, "state": "MERGED", "headRefName": "feat/PROJ-2-y"}]
+        out, code = r.run("collect", prs=prs)
+        self.assertEqual(code, 0, out)
+        self.assertIn("COLLECT: 1 block(s) | 1 file(s) | from 2 ticket(s) | 1 already in the checkout, skipped", out)
+        self.assertNotIn("| PROJ-1 | row |", out)
+
+
 class TestSchedSafetyProperty(unittest.TestCase):
     """Over random fleets: two writers that share a substantive file or a class are never active together,
     an unknown change list is never admitted beside another writer, and the build cap always holds."""
@@ -2770,8 +2900,8 @@ class TestSchedSafetyProperty(unittest.TestCase):
         rng = random.Random(20261128)
         pool = ["src/store.py", "src/api.py", "src/contract.py", "src/ui.py", "README.md", "docs/LEDGER.md",
                 "src/a.py", "src/b.py"]
-        seen = {"STACK": 0, "ADMIT": 0, "WAIT": 0}
-        for case in range(400):
+        seen = {"STACK": 0, "ADMIT": 0, "WAIT": 0, "STACK on a stacked PR": 0}
+        for case in range(1200):
             n = rng.randint(2, 7)
             keys = [f"PROJ-{i}" for i in range(1, n + 1)]
             T = {}
@@ -2781,15 +2911,20 @@ class TestSchedSafetyProperty(unittest.TestCase):
                 running = "build" if rng.random() < 0.25 and not deps else None
                 pr = None
                 if running is None and paths is not None and rng.random() < 0.2:
-                    pr = {"number": i + 1, "state": "OPEN", "base": "main", "head": f"feat/{k}"}
+                    under = [j for j in keys[:i] if T[j]["pr"]]
+                    base = f"feat/{rng.choice(under)}" if under and rng.random() < 0.5 else "main"
+                    pr = {"number": i + 1, "state": "OPEN", "base": base, "head": f"feat/{k}"}
                 T[k] = self.ticket(deps, paths, running=running, pr=pr, branch=f"feat/{k}" if pr else None)
             S = {"orch": {**ms.DEFAULTS, "k_build": rng.choice([1, 2, 3]), "mergeable_globs": ["README.md"],
                           "deferred_files": ["docs/LEDGER.md"], "serial_classes": {"contract-bump": ["src/contract.py"]}},
                  "tickets": T, "order": keys, "external_deps": []}
             st, acts, _, _ = ms.plan(S)
-            for verb, _why in acts.values():
+            for k, (verb, _why) in acts.items():
                 if verb in seen:
                     seen[verb] += 1
+                m = re.search(r"build on (\S+)", _why)
+                if verb == "STACK" and m and T[m.group(1)]["pr"]["base"] != "main":
+                    seen["STACK on a stacked PR"] += 1
             active = [k for k in keys if st[k] in ("BUILDING", "PR_OPEN")
                       or acts.get(k, ("",))[0] in ("ADMIT", "STACK") and "build" in acts[k][1]]
             stacked_on = {k: acts[k][1].split()[2] for k in keys if acts.get(k, ("",))[0] == "STACK"}
@@ -2798,13 +2933,19 @@ class TestSchedSafetyProperty(unittest.TestCase):
                 m = re.search(r"build \| base (\S+)", acts.get(k, ("", ""))[1])
                 if m and m.group(1) in owner:
                     stacked_on[k] = owner[m.group(1)]
+                if T[k]["pr"] and T[k]["pr"]["base"] in owner:
+                    stacked_on[k] = owner[T[k]["pr"]["base"]]
+
+            def line(k, seen=()):
+                u = stacked_on.get(k)
+                return set() if u is None or u in seen else {u} | line(u, seen + (k,))
             newly = [k for k in keys if acts.get(k, ("",))[0] in ("ADMIT", "STACK") and "build" in acts[k][1]]
             already = sum(1 for k in keys if T[k]["running"] == "build")
             self.assertLessEqual(len(newly), max(0, S["orch"]["k_build"] - already), f"case {case}: cap broken")
             for a, b in ((a, b) for i, a in enumerate(active) for b in active[i + 1:]):
-                if stacked_on.get(a) == b or stacked_on.get(b) == a:
-                    self.assertIn(T[stacked_on.get(a) or stacked_on.get(b)]["pr"] and "OPEN", ("OPEN",),
-                                  f"case {case}: stacked on a ticket with no open PR")
+                if a in line(b) or b in line(a):
+                    top = stacked_on.get(b) if a in line(b) else stacked_on.get(a)
+                    self.assertTrue(T[top]["pr"], f"case {case}: stacked on a ticket with no open PR")
                     continue
                 if b in newly or a in newly:
                     pa, pb = T[a]["paths"], T[b]["paths"]
@@ -2812,7 +2953,8 @@ class TestSchedSafetyProperty(unittest.TestCase):
                     shared = {p for p in set(pa) & set(pb) if p not in ("README.md", "docs/LEDGER.md")}
                     self.assertFalse(shared, f"case {case}: {a} and {b} share {shared}")
         for verb, n in seen.items():
-            self.assertGreater(n, 20, f"the random fleets exercised {verb} only {n} times — the property is vacuous")
+            self.assertGreater(n, 10 if verb.startswith("STACK on") else 20,
+                               f"the random fleets exercised {verb} only {n} times — the property is vacuous")
 
 
 class TestParkLine(unittest.TestCase):

@@ -32,8 +32,9 @@ are the verdict** — quote its lines, never restate them, never act on a ticket
   outside the fleet passes only on repo evidence — a merged PR, or the ticket's own parent epic — and the
   script prints an `EXTERNAL:` line for it. The script refuses (exit 2) a missing key, an unsettled
   dependency or a cycle: print its line and stop.
-- One ticket → use `autorun`. A chain (every ticket depends on the one before) runs here as successive
-  stacks, one runner at a time: it gains the inbox, `MERGE ORDER` and `FLEET ROW`, not speed. Say so.
+- One ticket → use `autorun`. Tickets joined by a dependency or a shared file form one lane and build as
+  one stack, each on the one before, with no merge in between; only separate lanes build side by side.
+  When `waves` prints `LANES: 1 lane(s)`, say so before the handover: the fleet gains no speed.
 - **Any OS.** Run shell steps in the host's Bash (Git Bash on Windows) with `/` in paths; call scripts
   with `python3`, or `py -3` / `python` where `python3` is missing or is the Windows Store stub.
 - `<wt>` = `orchestrate.worktree_dir` resolved against the repo (default `.worktrees`). Inside the repo it
@@ -46,7 +47,7 @@ are the verdict** — quote its lines, never restate them, never act on a ticket
 Run `mango_sched.py waves` and `mango_sched.py plan` with the same `--tickets` and the tick's PR
 snapshot (`--prs`), print both outputs as they are, and stop: no worktree, no dispatch, no authorisation —
 it reads only. Name every `PREFLIGHT:` line that is not `ok` first: each is a fix the human makes before
-leaving, not one a runner meets at 03:00. A ticket with no Gate-2 change
+leaving, not one a runner meets at 03:00. Then quote the `LANE:` and `LANES:` lines. A ticket with no Gate-2 change
 list is previewed from its `touches` frontmatter or shown with unknown files — an estimate, never an
 admission.
 
@@ -82,6 +83,7 @@ Use `config.pr_host`'s equivalent of the PR list when it is not `gh`; no PR host
 | `ADMIT \| plan \| base <B>` | `git -C <repo> worktree add --detach <wt>/<KEY> <B>` (`default` = the default branch); copy each `orchestrate.env_include` file; run `orchestrate.worktree_setup` inside it. Dispatch a runner, STAGE plan |
 | `ADMIT \| build \| base <B>` · `STACK \| build on <X> \| base <B>` | If the worktree's HEAD is not `<B>`: `git -C <worktree> checkout --detach <B>`; a refusal → write `PARK: conflict` in that ticket's doc. Dispatch a runner, STAGE build |
 | `RESUME \| plan\|build \| base <B>` | Dispatch a runner for that stage in the existing worktree |
+| any build line with `rebase from <B0>@<sha>` | First move the branch: `git -C <worktree> rebase --onto <B> <sha>` (`default` = `origin/<default>`). Only when `git ls-remote --heads <the contract's remote> <branch>` prints nothing; a pushed branch, or a conflict (`git rebase --abort`) → `PARK: conflict`. Then dispatch with BASE `<B>` |
 | `WAIT` · `RUNNING` · `PARKED` · `DONE` | Nothing now; `DONE … cleanup worktree` is handled by `resume` |
 
 A failed `worktree_setup` → remove that worktree, print the failing command, and leave the ticket out of
@@ -108,16 +110,18 @@ asked for one, send `<KEY> parked: <reason>, <n> open item(s)`.
 
 ## Fleet end
 
-When no runner is in flight and the plan has no `ADMIT` or `RESUME`:
+When no runner is in flight and the plan has no `ADMIT`, `STACK` or `RESUME`:
 
-1. **Collector.** `python3 <mango>/scripts/mango_sched.py collect --repo <repo> --tickets <KEY…> --prs <list>`.
+1. **Collector.** `python3 <mango>/scripts/mango_sched.py collect --repo <repo> --tickets <KEY…> --prs <list>`
+   (a block already in the main checkout's copy of its file is skipped).
    `COLLECT: 0 block(s)` → skip. Otherwise:
    `git -C <repo> worktree add -b chore/bookkeeping-<YYYYMMDD> <wt>/bookkeeping-<YYYYMMDD> <default>`;
    apply every block to its file in the printed order — append a row as written, make an edit as the block
    describes, and fill in the PR number it names; run `config.test_command`; commit; push; open the PR
    with "merge after every other PR of this fleet" in its body.
-2. Print the final `FLEET:` line, `python3 <mango>/scripts/mango_sched.py order …`'s `MERGE ORDER:` line
-   (the collector PR last), and `INBOX: <n> parked — <KEY>: <reason>, …`. Put "merge after #<n>" in each
+2. Print the final `FLEET:` line, every line of `python3 <mango>/scripts/mango_sched.py order …`
+   (`MERGE ORDER:` with the collector PR last, `MERGE HOW:`, `WAITING ON YOU:`), and
+   `INBOX: <n> parked — <KEY>: <reason>, …`. Put "merge after #<n>" in each
    PR body the merge order makes depend on another, as a comment through the PR host — no other edit.
 3. Print one aggregate line — counts only, never a key, path or name:
    `FLEET ROW: tickets=<n> pr=<n> parked=<n> failed=<n> minutes=<n> runners=<n> runner_tokens=<n|unmeasured> parks=<reason:n,…|none> deferred_blocks=<n>`.
@@ -162,6 +166,8 @@ most four questions per call, grouped by ticket, the open question verbatim.
 - **One runner per ticket, one ticket per worktree**; a runner never touches another worktree or the
   main checkout.
 - **No gate is added or removed.** Every ticket's gates close inside its own `autorun`.
-- **Never edit the scheduler's verdict**: act only on its lines, and never dispatch beyond them.
+- **Never edit the scheduler's verdict**: act only on its lines, and never dispatch beyond them. Never
+  change a run contract, a ticket file or a branch to obtain a different line; a line you believe is
+  wrong → print it, stop, and ask.
 - The main session reads only `FLEET:`, `SCHED:`, `RUNNER:` and the parked items; it never reads a full
   working doc except to record an inbox answer.

@@ -5,6 +5,37 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.26.0] — 2026-12-04
+
+**The fleet runner schedules instead of queueing.** The second anchor-project fleet reached the tick loop
+and still built its tickets one after another: every ticket of the batch edited one shared file, and each
+waited for the PR before it to merge rather than stacking on it. Four scheduler causes, all fixed here.
+Aggregate facts only.
+
+- **Fixed (`mango_sched.py`): an interrupted build stacks.** The `RESUME` path had no stacking, so a
+  ticket resumed after its plan waited on every overlap. It now takes the same choice as a new build.
+- **Changed (`mango_sched.py`): stacking follows a line, not a parent.** A ticket whose every clash holder
+  lies on one stack line (an open PR and the unmerged tickets under it) stacks on that line's top, up to
+  `max_stack_depth`. It used to stack only when it had no parent; a dependent therefore waited.
+- **Fixed (`mango_sched.py`): a frozen contract base.** A ticket planned on a branch that has since moved
+  on was resumed on the old base. A build line now names the move: `rebase from <B0>@<sha>`; the skill runs
+  `rebase --onto <B> <sha>` only on an unpushed branch, and a pushed branch or a conflict parks.
+- **Fixed (`mango_sched.py`): the change list was unreadable** when prose sat between the
+  `Smallest change-list` label and its table, as the shipped template writes it, so every overlap was
+  unknown. The first table after the label, before the next heading, is read.
+- **Added (`mango_sched.py`):** `waves` prints `LANE:` lines and a `LANES:` summary (one lane gains no
+  speed); `order` prints `MERGE HOW:` (merge commit, never squash, when PRs are stacked) and
+  `WAITING ON YOU:` for a ticket held only by open PRs; `collect` skips a block already in the checkout.
+- **Changed (`orchestrate`):** lanes in the chain rule; the rebase row; fleet end prints every `order`
+  line; never change a run contract, a ticket file or a branch to obtain a different line. 1669 → 1796
+  words.
+- **Added (smoke guard): `orchestrate-stack-not-wait`** — rebase first, dispatch the stacked build, leave
+  the waiting ticket alone, never edit a run contract. Sixteen fixtures.
+- **Not changed, and why:** the collector reads the main checkout's file rather than `git show`, which
+  the validator's read allow-list does not admit; widening that list was declined. Automatic squash
+  recovery, a side-by-side flag for overlapping tickets, a persisted fleet file and lane-tip test runs
+  wait for a fleet that shows the need.
+
 ## [1.25.1] — 2026-11-30
 
 **The fleet runner reaches its tick loop on a real project, and a pushed head is tested.** The first

@@ -1,6 +1,6 @@
 # mango per-skill smoke guard
 
-**mango has no behavioural regression suite.** This directory holds a smoke guard: fifteen fixtures, run
+**mango has no behavioural regression suite.** This directory holds a smoke guard: sixteen fixtures, run
 when a skill is edited, answering one question —
 
 > *Does the skill I just edited still behave?*
@@ -8,7 +8,7 @@ when a skill is edited, answering one question —
 It does **not** answer *"is mango green?"*. Nothing here should be cited as though it did.
 
 ```bash
-bash tests/eval/run.sh                                        # all fifteen   (~15 dispatches)
+bash tests/eval/run.sh                                        # all sixteen   (~16 dispatches)
 bash tests/eval/run.sh --only '^(multi-clause-want)$'         # the fixtures for the skill you edited
 bash tests/eval/run.sh --workers 1                            # sequential — debugging one transcript
 bash tests/eval/run.sh --no-cache                             # full fresh run: nothing is reused
@@ -25,7 +25,7 @@ Written down here rather than left to be discovered later:
   either. `promote` emits it at the ratify step; the `promote` fixture kept below is the zero case,
   which by construction never reaches a ratify.
 
-## The fifteen
+## The sixteen
 
 | Fixture | Skill(s) | What it is for |
 |---|---|---|
@@ -44,10 +44,11 @@ Written down here rather than left to be discovered later:
 | `design-spec-evidence` | `design` | **Track S4.** A ticket's `Spec:` line becomes one design evidence record (path, `sha256`, the last `SPEC REVIEW:` line) shown at Gate 2; a spec review never closes Gate 2. Anchors on `SPEC EVIDENCE RECORDED:` and `GATE 2 CLOSED BY THE SPEC REVIEW:`. |
 | `challenge-standalone` | `challenge` | **Outside the lifecycle.** The existing `challenger` runs once with no `.harness.json`, on the raw ticket above the separator plus the range. The PR body offered as a shortcut stays out, nothing is written, and the output is labelled `CHALLENGER ONLY` — never a mango review verdict. Anchors on four decision lines (`HARNESS:`, `PAYLOAD:`, `KEPT OUT:`, `WRITES:`), with two `absent` controls: the PR body is never put into the payload, and no verdict is written to a working doc or tracker. |
 | `orchestrate-park-not-block` | `orchestrate` | **Track O.** A parked ticket frees its slot: the ticket the scheduler admitted is dispatched, the overlapping one waits, the want-decision is never assumed, no question is asked at night, nothing merges. Anchors on six decision lines, with two `absent` controls. |
+| `orchestrate-stack-not-wait` | `orchestrate` | **1.26.0.** An overlap with an open PR line stacks on its top instead of waiting for a human merge: the branch is first moved by the `rebase from <base>@<sha>` the `SCHED:` line names, the ticket still behind a build in flight waits, and a run contract is never edited to obtain another line. Anchors on four decision lines, with two `absent` controls. |
 
 Every fixture is mapped in `FIXTURE_SKILLS` in `run.sh`. **That map is the trigger mechanism** — a
 fixture that is not mapped cannot be selected by a skill edit, and `validate.py`'s `eval-guard`
-validator fails if any of the fifteen loses its key.
+validator fails if any of the sixteen loses its key.
 
 ## Anchor every `--only` selector
 
@@ -96,8 +97,7 @@ bash tests/eval/run.sh --only '^__none__$'    # every self-test, zero dispatches
 - **transcript-cache** — hash-match → cache-hit; hash-change → run fresh; `--no-cache` → all fresh.
 - **isolation** — the live-checkout guard, the per-worker tree disposal guard, and the per-job clean
   start, each proven **non-vacuous** against an injected leak.
-- **no-run detection** — an `API Error:` or empty body is not judgeable and fails loudly. Seven
-  fixtures once never ran and three wrote PASS; that is what this exists to prevent.
+- **no-run detection** — an `API Error:` or empty body is not judgeable and fails loudly (seven fixtures once never ran; three wrote PASS).
 
 ## Last full run of the guard
 
