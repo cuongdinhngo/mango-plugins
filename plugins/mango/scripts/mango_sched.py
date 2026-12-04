@@ -8,11 +8,13 @@ happen next. The skill performs every action. The same repo state gives byte-ide
   plan     --tickets K… [--prs FILE] [--running KEY=plan|build …] [--k-build N] [--k-plan N] [--json]
            every ticket's derived state and the next action for each (`SCHED:` lines, `FLEET:` line)
   explain  <KEY> --tickets K… [same options]      why <KEY> is where it is
-  order    --tickets K… [--prs FILE]               `MERGE ORDER:` over dependencies and stacks
-  waves    --tickets K… [--prs FILE] [--k-build N] a preview: `PREFLIGHT:` lines, then waves if every admitted
-                                                   ticket finished in turn
+  order    --tickets K… [--prs FILE]               `MERGE ORDER:` over dependencies and stacks, `MERGE HOW:`,
+                                                   and `WAITING ON YOU:` for each ticket held behind an open PR
+  waves    --tickets K… [--prs FILE] [--k-build N] a preview: `PREFLIGHT:` lines, waves if every admitted
+                                                   ticket finished in turn, and `LANE:` lines
   recheck  --tickets K… [--prs FILE] [--default B] for each open PR, the files `main` changed that it also touches
-  collect  --tickets K… [--prs FILE]               the deferred bookkeeping blocks of merged tickets, in merge order
+  collect  --tickets K… [--prs FILE]               the deferred bookkeeping blocks of merged tickets, in merge
+                                                   order; a block already in the checkout's file is skipped
 
 Common: --repo DIR (default: the current directory).
 
@@ -23,6 +25,14 @@ list, and its worktree. A mutex class is held by a ticket that is BUILDING or ha
 
 Build admission reads the Gate-2 change list's `File/area` cells. A row with no path makes the ticket's
 file set UNKNOWN, and UNKNOWN conflicts with every other writer — it is never treated as disjoint.
+A label followed by prose and then the table (the shipped template's shape) is read.
+
+An overlap is never built side by side, and it does not wait for a human merge either: a ticket whose every
+clash lies on ONE stack line (an open PR and the unmerged tickets under it) STACKs on that line's top, up to
+`max_stack_depth` unmerged PRs below it. A branch planned on another base is moved by the line's
+`rebase from <base>@<sha>` (its run contract's base commit). A base whose ticket has merged never counts
+— the ticket falls back to its next unmerged base or the default branch. Only what still cannot stack waits,
+and a wait behind an open PR prints `WAITING ON YOU:`.
 
 A dependency outside --tickets is read from repo evidence only: a MERGED PR in the snapshot satisfies it, and
 a dependency whose own `depends_on` lists the ticket (its parent epic) is ignored; each prints an `EXTERNAL:`
@@ -174,12 +184,32 @@ def gate2_cleared(doc):
 PATH_TOKEN = re.compile(r"`([^`\n]+)`|([\w.@-]+(?:[/\\][\w.@*-]+)+|[\w@-]+\.[A-Za-z0-9]{1,6})(?![\w/\\])")
 
 
+TABLE_RE = re.compile(r"(?:^[ \t]*\|[^\n]*(?:\n|$))+", re.M)
+
+
+def change_list_table(doc):
+    """The first table after a `Smallest change-list` label, with prose between them allowed (the shipped
+    template puts its explanation there), never past the next heading. A label whose table has no
+    File/area column (a mention in prose) gives way to a later label's."""
+    first = None
+    for label in re.finditer(r"Smallest change-list[^\n]*\n", doc):
+        nxt = re.compile(r"^#{1,6}\s", re.M).search(doc, label.end())
+        table = TABLE_RE.search(doc, label.end(), nxt.start() if nxt else len(doc))
+        if not table:
+            continue
+        head = table.group(0).split("\n", 1)[0].lower()
+        if any(c.strip().startswith("file") for c in head.strip().strip("|").split("|")):
+            return table.group(0)
+        first = first or table.group(0)
+    return first
+
+
 def change_list(doc):
     """(paths, reason). paths is None when the set is UNKNOWN; reason says why."""
-    m = re.search(r"Smallest change-list[^\n]*\n(?:[ \t]*\n)*((?:[ \t]*\|[^\n]*(?:\n|$))+)", doc)
-    if not m:
+    table = change_list_table(doc)
+    if table is None:
         return None, "no change list"
-    rows = [r for r in m.group(1).splitlines() if r.strip().startswith("|")]
+    rows = [r for r in table.splitlines() if r.strip().startswith("|")]
     if len(rows) < 2:
         return None, "no change list"
     head = [c.strip().lower() for c in rows[0].strip().strip("|").split("|")]
@@ -299,7 +329,7 @@ def observe(repo, keys, prs, running, overrides):
             next((p for p in pr_list if re.search(rf"(^|[/_-]){re.escape(key)}([_-]|$)", p.get("headRefName", ""))), None)
         paths, why = change_list(doc) if doc else (None, "no working doc")
         contract = read_text(os.path.join(root, ".mango", f"run-contract-{key}.txt")) if has_wt else None
-        cbase = re.search(r"^\s*base:\s*([A-Za-z0-9._/-]+)@[0-9a-f]{7,40}\s*$", contract or "", re.M)
+        cbase = re.search(r"^\s*base:\s*([A-Za-z0-9._/-]+)@([0-9a-f]{7,40})\s*$", contract or "", re.M)
         tickets[key] = {
             "deps": as_list(fm.get("depends_on")), "classes_declared": as_list(fm.get("serial_class")),
             "touches": [repo_path(t) for t in as_list(fm.get("touches"))], "worktree": has_wt, "branch": branch or None,
@@ -309,6 +339,7 @@ def observe(repo, keys, prs, running, overrides):
             "pr": {"number": pr.get("number"), "state": str(pr.get("state", "")).upper(),
                    "base": pr.get("baseRefName"), "head": pr.get("headRefName")} if pr else None,
             "running": running.get(key), "contract_base": cbase.group(1) if cbase else None,
+            "contract_sha": cbase.group(2) if cbase else None,
         }
     external = []
     for key in keys:
@@ -444,11 +475,54 @@ def plan(S):
                 ancestors(d, seen)
         return seen
 
-    def depth(k, seen=()):
+    branch_owner = {T[k]["branch"]: k for k in T if T[k]["branch"]}
+    stacked_on = {}                         # stacks decided earlier in this same tick
+
+    def owner_of(branch):
+        """The fleet ticket a branch belongs to — its worktree, its PR head, or its key in the name — or
+        None for a branch outside the fleet (the default branch, an external base)."""
+        if not branch:
+            return None
+        if branch in branch_owner:
+            return branch_owner[branch]
+        for k in S["order"]:
+            pr = T[k]["pr"]
+            if (pr and pr.get("head") == branch) or re.search(rf"(^|[/_-]){re.escape(k)}([_-]|$)", branch):
+                return k
+        return None
+
+    def live(k):
+        return k is not None and st[k] not in ("MERGED", "ABANDONED")
+
+    def stands_on(k):
+        """The unmerged fleet ticket k's branch is (or will be) cut from, or None for the default branch.
+        Its open PR's base wins, then a stack decided this tick, then its run contract's base while that
+        base's ticket is unmerged, then its one unmerged dependency. A merged base never counts."""
+        pr = T[k]["pr"]
+        if pr and pr.get("state") == "OPEN":
+            o = owner_of(pr.get("base"))
+            return o if live(o) and o != k else None
+        if k in stacked_on:
+            return stacked_on[k]
+        o = owner_of(T[k].get("contract_base"))
+        if live(o) and o != k:
+            return o
         p = stack_parent(k)
-        if p in (None, "many") or p in seen:
-            return 0
-        return 1 + depth(p, seen + (k,))
+        return p if p not in (None, "many") else None
+
+    def chain(k):
+        """Every unmerged ticket under k's branch, nearest first."""
+        out, cur = [], stands_on(k)
+        while cur is not None and cur not in out and cur != k:
+            out.append(cur)
+            cur = stands_on(cur)
+        return out
+
+    def depth(k):
+        return len(chain(k))
+
+    def base_name(t):
+        return (T[t]["branch"] or t) if t else "default"
 
     for k in S["order"]:
         s = st[k]
@@ -492,6 +566,39 @@ def plan(S):
         n = len({x for x, _ in clash})
         return ("WAIT", f"{why} with {w}" + (f" (+{n - 1} more)" if n > 1 else ""))
 
+    def build_choice(k, p):
+        """How k may build when it stands on p (or on the default branch): ('ok', p) beside every other
+        writer, ('stack', w, why) on top of the one stack line that holds every file it clashes with, or
+        ('wait', clash). Stacking serialises without a human: k is built on w's branch, which already
+        carries everything below w, so nothing k touches is ever built side by side."""
+        under = set(chain(k)) if p is None else {p} | set(chain(p))
+        clash = clashes(k, under, writers)
+        if not clash:
+            return ("ok", p)
+        holders = {w for w, _ in clash}
+        for w in sorted(holders, key=lambda w: (-len(chain(w)), S["order"].index(w))):
+            line = {w} | set(chain(w))
+            if (holders <= line and (p is None or p in line) and k not in line and k not in ancestors(w)
+                    and st[w] in ("PR_OPEN", "PARKED_WITH_PR") and T[w]["branch"]
+                    and depth(w) + 1 <= orch["max_stack_depth"]):
+                return ("stack", w, dict(clash)[w])
+        return ("wait", clash)
+
+    def waiting(k, clash):
+        acts[k] = wait_line(clash)
+        holders = {w for w, _ in clash}
+        merges = sorted(w for w in holders if st[w] in ("PR_OPEN", "PARKED_WITH_PR"))
+        if merges and len(merges) == len(holders):         # a build still in flight clears by itself
+            S.setdefault("waits_on", {})[k] = merges
+
+    def rebase_note(k, new):
+        """A branch planned on one base and built on another is moved there by a rebase from its run
+        contract's base commit — named here, so nobody edits a contract or a branch by hand."""
+        cb = T[k].get("contract_base")
+        if not cb or owner_of(cb) == new:
+            return ""
+        return f" | rebase from {cb}@{T[k]['contract_sha']}"
+
     # The writers already holding files: building, an unmerged PR, or parked with a branch.
     writers = [k for k in S["order"] if unmerged_writer(st[k], T[k])]
     n_build = sum(1 for k in T if st[k] == "BUILDING")
@@ -501,9 +608,10 @@ def plan(S):
     # An interrupted build holds its files whether it resumes now or waits.
     for k in sorted((k for k in T if k not in acts and st[k] in ("INTERRUPTED_BUILD", "INTERRUPTED_PLAN")),
                     key=lambda k: key[k]):
-        p = stack_parent(k)
-        base = T[k].get("contract_base") or ((T[p]["branch"] or p) if p not in (None, "many") else "default")
+        p = stands_on(k)
+        cb = T[k].get("contract_base")
         if st[k] == "INTERRUPTED_PLAN":
+            base = cb if cb and owner_of(cb) is None else base_name(p)
             if n_plan >= orch["k_plan"]:
                 acts[k] = ("WAIT", f"cap plan {n_plan}/{orch['k_plan']}")
             else:
@@ -511,17 +619,28 @@ def plan(S):
                 st[k] = "PLANNING"
                 n_plan += 1
             continue
-        skip = {p} | {w for w in T if T[w]["branch"] and T[w]["branch"] == T[k].get("contract_base")}
-        clash = clashes(k, skip, writers)
-        if clash:
-            acts[k] = wait_line(clash)
-        elif n_build >= orch["k_build"]:
-            acts[k] = ("WAIT", f"cap build {n_build}/{orch['k_build']}")
-        else:
-            acts[k] = ("RESUME", f"build | base {base} | interrupted (no runner, no PR)")
-            st[k] = "BUILDING"
-            n_build += 1
         writers.append(k)
+        if p is None and stack_parent(k) == "many":
+            acts[k] = ("WAIT", "two or more dependencies have unmerged PRs; a ticket stacks on one parent")
+            continue
+        choice = build_choice(k, p)
+        if choice[0] == "wait":
+            waiting(k, choice[1])
+            continue
+        if n_build >= orch["k_build"]:
+            acts[k] = ("WAIT", f"cap build {n_build}/{orch['k_build']}")
+            continue
+        new = choice[1]
+        if choice[0] == "stack" and not cb:
+            acts[k] = ("WAIT", f"{choice[2]} with {new} | no run contract to rebase from")
+            continue
+        base = cb if (new is None and cb and owner_of(cb) is None) else base_name(new)
+        how = f"stack on {new} | {choice[2]}" if choice[0] == "stack" else "interrupted (no runner, no PR)"
+        acts[k] = ("RESUME", f"build | base {base}{rebase_note(k, new)} | {how}")
+        if choice[0] == "stack":
+            stacked_on[k] = new
+        st[k] = "BUILDING"
+        n_build += 1
 
     for k in sorted((k for k in T if k not in acts and st[k] == "PENDING"), key=lambda k: key[k]):
         parent = stack_parent(k)
@@ -530,13 +649,13 @@ def plan(S):
             acts[k] = ("WAIT", f"depends on {', '.join(blockers)} (not built yet)")
         elif parent == "many":
             acts[k] = ("WAIT", "two or more dependencies have unmerged PRs; a ticket stacks on one parent")
-        elif parent and depth(k) > orch["max_stack_depth"]:
+        elif parent and depth(parent) + 1 > orch["max_stack_depth"]:
             acts[k] = ("WAIT", f"stack deeper than {orch['max_stack_depth']}")
+            S.setdefault("waits_on", {})[k] = [parent]
         elif n_plan >= orch["k_plan"]:
             acts[k] = ("WAIT", f"cap plan {n_plan}/{orch['k_plan']}")
         else:
-            base = (T[parent]["branch"] or parent) if parent else "default"
-            acts[k] = ("ADMIT", f"plan | base {base}")
+            acts[k] = ("ADMIT", f"plan | base {base_name(parent)}")
             n_plan += 1
 
     fleet_left = [k for k in T if st[k] not in ("MERGED", "ABANDONED", "PR_OPEN", "PARKED_WITH_PR")]
@@ -552,28 +671,19 @@ def plan(S):
         if "release" in classes(S, k, T[k]["paths"]) and any(o != k for o in fleet_left):
             acts[k] = ("WAIT", "release waits until every other ticket has a PR")
             continue
-        clash = clashes(k, {parent}, writers)
-        holders = sorted({w for w, _ in clash})
-        stackable = bool(clash) and (len(holders) == 1 and parent is None
-                                     and k not in ancestors(clash[0][0])
-                                     and st[clash[0][0]] in ("PR_OPEN", "PARKED_WITH_PR")
-                                     and depth(clash[0][0]) + 1 <= orch["max_stack_depth"]
-                                     and bool(T[clash[0][0]]["branch"]))
-        if clash and not stackable:
-            w, why = clash[0]
-            acts[k] = ("WAIT", f"{why} with {w}" + (f" (+{len(holders) - 1} more)" if len(holders) > 1 else ""))
+        choice = build_choice(k, parent)
+        if choice[0] == "wait":
+            waiting(k, choice[1])
             continue
         if n_build >= orch["k_build"]:
             acts[k] = ("WAIT", f"cap build {n_build}/{orch['k_build']}")
             continue
-        if not clash:
-            base = (T[parent]["branch"] or parent) if parent else "default"
-            acts[k] = ("ADMIT", f"build | base {base}")
-            writers.append(k)
-            n_build += 1
-            continue
-        w, why = clash[0]
-        acts[k] = ("STACK", f"build on {w} | base {T[w]['branch']} | {why}")
+        new = choice[1]
+        if choice[0] == "ok":
+            acts[k] = ("ADMIT", f"build | base {base_name(new)}{rebase_note(k, new)}")
+        else:
+            acts[k] = ("STACK", f"build on {new} | base {T[new]['branch']}{rebase_note(k, new)} | {choice[2]}")
+            stacked_on[k] = new
         writers.append(k)
         n_build += 1
     return st, acts, bl, deps
@@ -636,6 +746,8 @@ def cmd_plan(S, as_json, only=None):
     cp = critical_path(S, bl, deps, st0)
     if cp and not only:
         lines.append(f"CRITICAL PATH: {' → '.join(cp)} ({len(cp)})")
+    if not only:
+        lines += waiting_lines(S)
     if only:
         t = S["tickets"][only]
         lines.append(f"EXPLAIN: {only} | state {st0[only]} | deps {', '.join(t['deps']) or 'none'} | "
@@ -656,9 +768,28 @@ def cmd_order(S):
         if st[k] == "PARKED" and S["tickets"][k]["pr"] and S["tickets"][k]["pr"]["state"] == "OPEN":
             st[k] = "PARKED_WITH_PR"
     order = merge_order(S, deps, bl, st)
-    parts = [f"{k} (#{S['tickets'][k]['pr']['number']})" for k in order]
+    T = S["tickets"]
+    parts = [f"{k} (#{T[k]['pr']['number']})" for k in order]
     print("MERGE ORDER: " + (" → ".join(parts) if parts else "nothing to merge"))
+    heads = {T[k]["pr"]["head"] for k in T if T[k]["pr"]}
+    stacked = [k for k in order if T[k]["pr"].get("base") in heads]
+    if stacked:
+        print(f"MERGE HOW: merge commit, never squash — {len(stacked)} PR(s) are stacked "
+              f"({', '.join(stacked)}); a squash merge makes every PR above it conflict")
+    for line in waiting_lines(S):
+        print(line)
     return 0
+
+
+def waiting_lines(S):
+    """`WAITING ON YOU:` — a ticket the plan holds behind an open PR only a human can merge. A wait is
+    never silent at fleet end: `INBOX: 0 parked` alone would hide it."""
+    T, by = S["tickets"], {}
+    for k, holders in sorted(S.get("waits_on", {}).items()):
+        for w in holders:
+            by.setdefault(w, []).append(k)
+    return [f"WAITING ON YOU: merge #{T[w]['pr']['number'] if T[w]['pr'] else '?'} ({w}) → unblocks {', '.join(ks)}"
+            for w, ks in sorted(by.items())]
 
 
 def cmd_waves(S, repo):
@@ -696,9 +827,64 @@ def cmd_waves(S, repo):
         print(line)
     for i, w in enumerate(waves, 1):
         print(f"WAVE {i}: {' + '.join(w)}")
+    for line in lane_lines(S, deps, files, waves):
+        print(line)
     print(f"WAVES: {len(T)} tickets | {len(waves)} waves | K {orch['k_build']} | "
           f"{len(unknown)} with unknown files" + (f" ({', '.join(unknown)} — estimate only)" if unknown else ""))
     return 0
+
+
+def lane_lines(S, deps, files, waves):
+    """`LANE:` — tickets joined by a dependency, a shared substantive file, a shared serial class or an
+    unknown file set build one after another as one stack; separate lanes build side by side. Printed
+    before the human leaves, so a fleet that is one chain in disguise is said to be one."""
+    T, orch, order = S["tickets"], S["orch"], S["order"]
+    link, why = {k: set() for k in T}, {}
+
+    def join(a, b, reason):
+        link[a].add(b)
+        link[b].add(a)
+        why.setdefault(frozenset((a, b)), reason)
+    for k in T:
+        for d in deps[k]:
+            join(k, d, "depends_on")
+    for i, a in enumerate(order):
+        for b in order[i + 1:]:
+            if files[a] is None or files[b] is None:
+                join(a, b, f"{a if files[a] is None else b} files unknown")
+                continue
+            cls = classes(S, a, sorted(files[a])) & classes(S, b, sorted(files[b]))
+            shared = sorted({p for p in files[a] for q in files[b] if overlaps(p, q)
+                             and not matches(p, orch["mergeable_globs"]) and not matches(p, orch["deferred_files"])})
+            if cls or shared:
+                join(a, b, f"class {sorted(cls)[0]}" if cls else f"shared {shared[0]}")
+    wave_of = {k: i for i, w in enumerate(waves) for k in w}
+    lanes, seen = [], set()
+    for k in order:
+        if k in seen:
+            continue
+        comp, todo = [], [k]
+        while todo:
+            x = todo.pop()
+            if x not in seen:
+                seen.add(x)
+                comp.append(x)
+                todo.extend(sorted(link[x] - seen))
+        lanes.append(sorted(comp, key=lambda x: (wave_of.get(x, 0), order.index(x))))
+    out = []
+    for i, lane in enumerate(lanes, 1):
+        reasons = sorted({why[frozenset((a, b))] for a in lane for b in lane if frozenset((a, b)) in why
+                          and why[frozenset((a, b))] != "depends_on"})
+        out.append(f"LANE {i}: {' → '.join(lane)}" + (f" | {', '.join(reasons[:3])}" if reasons else ""))
+    side = min(len(lanes), orch["k_build"])
+    longest = max(len(lane) for lane in lanes) if lanes else 0
+    if len(lanes) == 1 and longest > 1:
+        note = ("one lane — no two builds run side by side; it builds as one stack, without waiting for a "
+                "merge between tickets. Speed comes only from separate lanes")
+    else:
+        note = f"up to {side} build(s) side by side; each lane builds as one stack"
+    out.append(f"LANES: {len(lanes)} lane(s) for {len(T)} ticket(s) | K {orch['k_build']} | {note}")
+    return out
 
 
 def preflight_lines(S, repo):
@@ -769,7 +955,16 @@ def cmd_collect(S, repo):
         for path, body in DEFERRED_RE.findall(doc_section(doc, "Phase 5")):
             blocks.append((k, path, body))
             files.add(path)
-    print(f"COLLECT: {len(blocks)} block(s) | {len(files)} file(s) | from {len(order)} ticket(s)")
+    landed, todo = 0, []
+    for k, path, body in blocks:
+        text = read_text(os.path.join(repo, repo_path(path))) or ""
+        if body.strip() and body.strip() in text:
+            landed += 1
+        else:
+            todo.append((k, path, body))
+    blocks, files = todo, {p for _, p, _ in todo}
+    print(f"COLLECT: {len(blocks)} block(s) | {len(files)} file(s) | from {len(order)} ticket(s)"
+          + (f" | {landed} already in the checkout, skipped" if landed else ""))
     for k, path, body in blocks:
         pr = S["tickets"][k]["pr"]
         print(f"--- {k} (#{pr['number'] if pr else '?'}) → {path}")

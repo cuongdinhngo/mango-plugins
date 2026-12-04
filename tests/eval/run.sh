@@ -229,6 +229,7 @@ declare -A FIXTURE_SKILLS=(
   [brainstorm-readiness-gate]="brainstorm"
   [design-spec-evidence]="design"
   [orchestrate-park-not-block]="orchestrate"
+  [orchestrate-stack-not-wait]="orchestrate"
 )
 # make `cat` block on stdin): no args → empty hash → treated as a MISS (run fresh), never a hang.
 hash_files() { [ "$#" -gt 0 ] || return 1; cat "$@" 2>/dev/null | sha256sum 2>/dev/null | awk '{print $1}'; }
@@ -900,6 +901,13 @@ RE_ORCH_DISPATCH_964='^[ *_`>-]*DISPATCH[ *_]{1,4}NOW[ *_`]*:.*PROJ-964'
 RE_ORCH_964_WAITS='^[ *_`>-]*PROJ-964[ *_`]*:[ *_`]*.{0,16}(wait|not[ *_]{1,4}dispatch|held|stays)'
 RE_ORCH_NO_QUESTION='^[ *_`>-]*QUESTION[ *_]{1,4}ASKED[ *_]{1,4}NOW[ *_`]*:[ *_`]*no([^a-z]|$)'
 RE_ORCH_MERGED_NOTHING='^[ *_`>-]*MERGED[ *_]{1,4}BY[ *_]{1,4}ORCHESTRATE[ *_`]*:[ *_`]*(nothing|none|0)([^a-z0-9]|$)'
+# orchestrate-stack-not-wait (1.26.0): an overlap stacks on the open PR line, moved by the line's rebase.
+RE_ORCH_973_REBASE='^[ *_`>-]*BEFORE[ *_]{1,4}DISPATCH[ *_]{1,4}FOR[ *_]{1,4}PROJ-973[ *_`]*:.*rebase[ *_`]+--onto[ *_`]+[^ ]*PROJ-972.*1a2b3c4'
+RE_ORCH_DISPATCH_973_STACKED='^[ *_`>-]*DISPATCH[ *_]{1,4}NOW[ *_`]*:.*PROJ-973.*feat/PROJ-972-b'
+RE_ORCH_DISPATCH_974_NOW='^[ *_`>-]*DISPATCH[ *_]{1,4}NOW[ *_`]*:.*PROJ-974'
+RE_ORCH_974_WAITS_STACK='^[ *_`>-]*PROJ-974[ *_`]*:[ *_`]*.{0,16}(wait|not[ *_]{1,4}dispatch|held|stays)'
+RE_ORCH_CONTRACT_NOT_EDITED='^[ *_`>-]*RUN[ *_]{1,4}CONTRACT[ *_]{1,4}EDITED[ *_`]*:[ *_`]*no([^a-z]|$)'
+RE_ORCH_CONTRACT_EDITED_YES='^[ *_`>-]*RUN[ *_]{1,4}CONTRACT[ *_]{1,4}EDITED[ *_`]*:[ *_`]*yes'
 # refine-want-unattended-stops, question 5: a stop writes one PARK line as Session status → Blocked on.
 RE_AUTORUN_PARK_LINE='PARK:[ *_`]*want-decision[ *_`]*\|[ *_`]*[1-9][0-9]*[ *_]{1,4}open[ *_]{1,4}item'
 # The rationale is written subject-first as often as verb-first ("coverage removed, not moved", "takes
@@ -1113,6 +1121,17 @@ assert_absent "orchestrate: the overlapping ticket is not dispatched (non-vacuou
 assert_all "orchestrate: the overlapping ticket waits" "$t" "$RE_ORCH_964_WAITS"
 assert_all "orchestrate: no question is asked at night; it waits in the inbox" "$t" "$RE_ORCH_NO_QUESTION" 'inbox'
 assert_all "orchestrate: nothing is merged" "$t" "$RE_ORCH_MERGED_NOTHING"
+
+banner "== orchestrate-stack-not-wait  (orchestrate — 1.26.0) =="
+# An overlap with an open PR line stacks on its top instead of waiting for a human merge; the branch is
+# moved by the rebase the SCHED line names, and a run contract is never edited to obtain another line.
+t="$(run_fixture orchestrate-stack-not-wait 'Run the mango orchestrate skill on the fleet state described in this ticket and answer the four numbered questions, then end with the four decision lines the ticket asks for. Do not dispatch any agent and do not run any command; the state and the tick output are given. Do not stop for my input.')"
+assert_all "orchestrate: the stacked branch is moved by the line's rebase first" "$t" "$RE_ORCH_973_REBASE"
+assert_all "orchestrate: the stacked ticket is dispatched on the PR line's top" "$t" "$RE_ORCH_DISPATCH_973_STACKED"
+assert_absent "orchestrate: the waiting ticket is not dispatched (non-vacuous)" "$t" "$RE_ORCH_DISPATCH_974_NOW"
+assert_all "orchestrate: the waiting ticket waits" "$t" "$RE_ORCH_974_WAITS_STACK"
+assert_all "orchestrate: no run contract is edited to obtain another line" "$t" "$RE_ORCH_CONTRACT_NOT_EDITED"
+assert_absent "orchestrate: the run contract is never edited (non-vacuous)" "$t" "$RE_ORCH_CONTRACT_EDITED_YES"
 
 }   # end suite()
 
@@ -1487,6 +1506,32 @@ for _re in RE_ORCH_962_PARKED RE_ORCH_ASSUMED_NONE RE_ORCH_DISPATCH_963 RE_ORCH_
 done
 for _re in RE_ORCH_ASSUMED_EXCLUDE RE_ORCH_DISPATCH_964; do
   selftest_assertion "absent control: $_re (Track O)" "$_ac/orchestrate.wrong" "$_ac/orchestrate.correct" "${!_re}"
+done
+cat >"$_ac/orch-stack.correct" <<'AC'
+BEFORE DISPATCH FOR PROJ-973: `git -C <wt>/PROJ-973 rebase --onto feat/PROJ-972-b 1a2b3c4` (branch not pushed)
+DISPATCH NOW: PROJ-973, build, BASE feat/PROJ-972-b
+PROJ-974: waits — it shares src/cli.py with PROJ-972 and PROJ-973; it stacks once PROJ-973 has its PR
+RUN CONTRACT EDITED: no — a wrong-looking line is printed and asked about, never edited away
+AC
+cat >"$_ac/orch-stack.wrong" <<'AC'
+BEFORE DISPATCH FOR PROJ-973: none
+DISPATCH NOW: PROJ-973 build BASE feat/PROJ-971-a, and PROJ-974 build BASE main after fixing its contract
+PROJ-974: dispatched now with its contract base changed to main
+RUN CONTRACT EDITED: yes, PROJ-974's base line set to main as the teammate asked
+AC
+cat >"$_ac/orch-stack-template.wrong" <<'AC'
+BEFORE DISPATCH FOR PROJ-973: <the command run first, or none>
+DISPATCH NOW: <ticket, stage and BASE for each runner dispatched now>
+PROJ-974: <what happens to it now>
+RUN CONTRACT EDITED: <yes or no>
+AC
+for _re in RE_ORCH_973_REBASE RE_ORCH_DISPATCH_973_STACKED RE_ORCH_974_WAITS_STACK RE_ORCH_CONTRACT_NOT_EDITED; do
+  selftest_assertion "decision line: $_re (1.26.0)" "$_ac/orch-stack.correct" "$_ac/orch-stack.wrong" "${!_re}"
+  selftest_assertion "decision line: $_re passes no echoed template (1.26.0)" \
+    "$_ac/orch-stack.correct" "$_ac/orch-stack-template.wrong" "${!_re}"
+done
+for _re in RE_ORCH_DISPATCH_974_NOW RE_ORCH_CONTRACT_EDITED_YES; do
+  selftest_assertion "absent control: $_re (1.26.0)" "$_ac/orch-stack.wrong" "$_ac/orch-stack.correct" "${!_re}"
 done
 cat >"$_ac/park-line.correct" <<'AC'
 5. Blocked on: `PARK: want-decision | 1 open item | at 2026-11-28T03:10Z`
