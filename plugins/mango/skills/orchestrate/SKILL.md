@@ -34,7 +34,7 @@ are the verdict** — quote its lines, never restate them, never act on a ticket
   dependency or a cycle: print its line and stop.
 - One ticket → use `autorun`. Tickets joined by a dependency or a shared file form one lane and build as
   one stack, each on the one before, with no merge in between; only separate lanes build side by side.
-  When `waves` prints `LANES: 1 lane(s)`, say so before the handover: the fleet gains no speed.
+  When `waves` prints `LANES: 1 lane(s)`, say so in the handover question: the fleet gains no speed.
 - **Any OS.** Run shell steps in the host's Bash (Git Bash on Windows) with `/` in paths; call scripts
   with `python3`, or `py -3` / `python` where `python3` is missing or is the Windows Store stub.
 - `<wt>` = `orchestrate.worktree_dir` resolved against the repo (default `.worktrees`). Inside the repo it
@@ -53,13 +53,25 @@ admission.
 
 ## Handover authorisation (before the first dispatch)
 
-Run `mango_sched.py waves` first: a `PREFLIGHT: … | STOP` line stops the fleet here.
+Run `mango_sched.py waves --default <default>` first: a `PREFLIGHT: … | STOP` line stops the fleet here.
 
 Take **one explicit authorisation naming exactly**: push each fleet ticket's own branch; open each
-ticket's PR against the base the script names; push one `chore/bookkeeping-<date>` branch and open its
-PR. Nothing else — never a merge, a force-push, a push to the default branch, a tracker transition.
-**Silence is never that authorisation.** Pass it verbatim to every runner: the plan stage
-records it in the run contract and pushes nothing.
+ticket's PR against the base the script names; comment on each ticket's own PR; push one
+`chore/bookkeeping-<date>` branch and open its PR. Nothing else — never a merge, a force-push, a push to
+the default branch, a tracker transition. **Silence is never that authorisation.** Pass it verbatim to
+every runner: the plan stage records it in the run contract and pushes nothing.
+
+Ask for it as **one question** (the host's typed question UI when it has one). Its text quotes, as
+printed, the `LANES:` line, any `LANES ESTIMATE:` line and every `PREFLIGHT:` line that is not `ok` —
+`merge_strategy | WARN` included. Each option carries a one-line reason and a score `x/10`, the
+recommended option first:
+
+- grant as named, and start now;
+- fix the named preflight or estimate first (add `touches:`, change the repo's merge setting), then ask
+  again — recommended over starting when a `WARN` or `LANES ESTIMATE:` would cost the night;
+- do not start.
+
+On the grant, record the fleet's start as `date -u +%Y-%m-%dT%H:%M:%SZ`; `FLEET ROW` measures from it.
 
 ## The tick
 
@@ -99,39 +111,36 @@ HANDOVER <the verbatim grant>
 SEATS <the seat flags or none> · DEFER <orchestrate.deferred_files + config.lessons_path, or none>
 ```
 
-When it returns, record its `RUNNER:` line and tick again. `failed` → print its sentence and leave that
-ticket out of this session's ticks. A permission prompt a runner raises waits in this session for a
-human; the other runners continue.
+When it returns, record its `RUNNER:` line, stop that runner's agent if the host still lists it as
+running, and tick again. `failed` → print its sentence and leave that ticket out of this session's
+ticks. A permission prompt a runner raises waits in this session for a human; the other runners
+continue. Say "no background task is running" only after listing the host's background tasks and
+agents and finding none; otherwise name each one and stop it.
 
 ### Parked tickets
 
 A parked ticket has freed its slot; keep ticking. When the host offers a push notification and a human
 asked for one, send `<KEY> parked: <reason>, <n> open item(s)`.
 
+Never ask while no human message has arrived: a park waits. **When the human sends any message while a
+ticket is parked, run `inbox` for every parked ticket in that same reply** — ask the questions there;
+never tell the human to type the `inbox` command.
+
 ## Fleet end
 
-When no runner is in flight and the plan has no `ADMIT`, `STACK` or `RESUME`:
-
-1. **Collector.** `python3 <mango>/scripts/mango_sched.py collect --repo <repo> --tickets <KEY…> --prs <list>`
-   (a block already in the main checkout's copy of its file is skipped).
-   `COLLECT: 0 block(s)` → skip. Otherwise:
-   `git -C <repo> worktree add -b chore/bookkeeping-<YYYYMMDD> <wt>/bookkeeping-<YYYYMMDD> <default>`;
-   apply every block to its file in the printed order — append a row as written, make an edit as the block
-   describes, and fill in the PR number it names; run `config.test_command`; commit; push; open the PR
-   with "merge after every other PR of this fleet" in its body.
-2. Print the final `FLEET:` line, every line of `python3 <mango>/scripts/mango_sched.py order …`
-   (`MERGE ORDER:` with the collector PR last, `MERGE HOW:`, `WAITING ON YOU:`), and
-   `INBOX: <n> parked — <KEY>: <reason>, …`. Put "merge after #<n>" in each
-   PR body the merge order makes depend on another, as a comment through the PR host — no other edit.
-3. Print one aggregate line — counts only, never a key, path or name:
-   `FLEET ROW: tickets=<n> pr=<n> parked=<n> failed=<n> minutes=<n> runners=<n> runner_tokens=<n|unmeasured> parks=<reason:n,…|none> deferred_blocks=<n>`.
+When no runner is in flight and the plan has no `ADMIT`, `STACK` or `RESUME`: **READ
+`<mango>/skills/orchestrate/fleet-end.md` NOW** and follow it — the collector, the merge order, the
+merge checklist and the `FLEET ROW: tickets=…` line. It is a mandatory read; never end a fleet from memory.
 
 ## `inbox`
 
 For each ticket the plan shows `PARKED`, read its doc's `PARK:` line and the open items it counts (the
 Clarifications rows for human decision, or the stop `autorun` reported). Ask with the host's typed
 question UI if it has one (on Claude Code, `AskUserQuestion`), else as numbered questions in chat — at
-most four questions per call, grouped by ticket, the open question verbatim.
+most four questions per call, grouped by ticket, the open question verbatim. Each option carries a
+one-line reason and a score `x/10`, the recommended option first. When more than one question is open,
+add one option, "accept every recommended answer": choosing it is the human's reply to each of those
+questions, recorded `by human (inbox answer — accepted the recommendation)`.
 
 - Record each answer **in that ticket's own working doc** — the copy inside its worktree
   (`<wt>/<KEY>/…`), never the main checkout's: the Clarifications row resolved `by human`, a

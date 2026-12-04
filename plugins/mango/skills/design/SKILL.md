@@ -38,7 +38,9 @@ this phase.
    design must EITHER (a) run a throwaway **spike** now and record the result here, OR (b) shape the
    Gate-2 proving test (step 7) as an integration/e2e proof that would **fail if the assumption is
    false**. **Gate 2 may not pass with an unresolved `novel-untested` assumption.**
-4. **Smallest change-list table.** List the minimum set of changes. Columns: change, file/area,
+4. **Smallest change-list table.** List the minimum set of changes under the literal label
+   `**Smallest change-list**`, whatever heading the phase uses. Columns: change, `File/area` (one
+   repo-relative path or glob per cell, never only a description),
    **blast radius**, `Ph2 covered by` (which matrix row(s)), `k/N`. **Every item must trace to a matrix
    row** — an item with no row behind it fails the gate. Prefer the smallest edit; no speculative
    abstraction, no indirection serving a single call site.

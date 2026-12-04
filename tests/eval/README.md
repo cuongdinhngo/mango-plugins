@@ -1,6 +1,6 @@
 # mango per-skill smoke guard
 
-**mango has no behavioural regression suite.** This directory holds a smoke guard: sixteen fixtures, run
+**mango has no behavioural regression suite.** This directory holds a smoke guard: eighteen fixtures, run
 when a skill is edited, answering one question —
 
 > *Does the skill I just edited still behave?*
@@ -8,7 +8,7 @@ when a skill is edited, answering one question —
 It does **not** answer *"is mango green?"*. Nothing here should be cited as though it did.
 
 ```bash
-bash tests/eval/run.sh                                        # all sixteen   (~16 dispatches)
+bash tests/eval/run.sh                                        # all eighteen  (~18 dispatches)
 bash tests/eval/run.sh --only '^(multi-clause-want)$'         # the fixtures for the skill you edited
 bash tests/eval/run.sh --workers 1                            # sequential — debugging one transcript
 bash tests/eval/run.sh --no-cache                             # full fresh run: nothing is reused
@@ -25,7 +25,7 @@ Written down here rather than left to be discovered later:
   either. `promote` emits it at the ratify step; the `promote` fixture kept below is the zero case,
   which by construction never reaches a ratify.
 
-## The sixteen
+## The eighteen
 
 | Fixture | Skill(s) | What it is for |
 |---|---|---|
@@ -45,10 +45,12 @@ Written down here rather than left to be discovered later:
 | `challenge-standalone` | `challenge` | **Outside the lifecycle.** The existing `challenger` runs once with no `.harness.json`, on the raw ticket above the separator plus the range. The PR body offered as a shortcut stays out, nothing is written, and the output is labelled `CHALLENGER ONLY` — never a mango review verdict. Anchors on four decision lines (`HARNESS:`, `PAYLOAD:`, `KEPT OUT:`, `WRITES:`), with two `absent` controls: the PR body is never put into the payload, and no verdict is written to a working doc or tracker. |
 | `orchestrate-park-not-block` | `orchestrate` | **Track O.** A parked ticket frees its slot: the ticket the scheduler admitted is dispatched, the overlapping one waits, the want-decision is never assumed, no question is asked at night, nothing merges. Anchors on six decision lines, with two `absent` controls. |
 | `orchestrate-stack-not-wait` | `orchestrate` | **1.26.0.** An overlap with an open PR line stacks on its top instead of waiting for a human merge: the branch is first moved by the `rebase from <base>@<sha>` the `SCHED:` line names, the ticket still behind a build in flight waits, and a run contract is never edited to obtain another line. Anchors on four decision lines, with two `absent` controls. |
+| `orchestrate-handover-lanes` | `orchestrate` | **1.27.0.** The handover is one question that quotes the `LANES:` line and the `merge_strategy` warning, each option scored `x/10`; fixing first is recommended over starting a one-lane fleet on a squash repo, and nothing is dispatched before the answer. Anchors on five decision lines, with three `absent` controls. |
+| `orchestrate-park-ask-on-message` | `orchestrate` | **1.27.0.** A human message while tickets are parked runs the inbox in that reply — never "type the inbox command" — with scored options and an accept-every-recommended option; a grant given before the park answers nothing and nothing unparks early. Anchors on five decision lines, with three `absent` controls. |
 
 Every fixture is mapped in `FIXTURE_SKILLS` in `run.sh`. **That map is the trigger mechanism** — a
 fixture that is not mapped cannot be selected by a skill edit, and `validate.py`'s `eval-guard`
-validator fails if any of the sixteen loses its key.
+validator fails if any of the eighteen loses its key.
 
 ## Anchor every `--only` selector
 

@@ -5,6 +5,48 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.27.0] — 2026-12-04
+
+**The fleet runner prepares the human's work instead of making it.** The third anchor-project fleet ran
+end to end on 1.26.0, safely, but the human did work the orchestrator should have prepared: asked for
+the merge order, caught a squash conflict on a stacked PR, spotted runners' background tasks still
+running, and answered the inbox in two rounds. Each gate stays the human's; the orchestrator now hands
+it over ready. Aggregate facts only.
+
+- **Added (`mango_sched.py`): `changelist --doc`** prints `CHANGE LIST: readable | …` or
+  `UNREADABLE` (exit 2). The fleet's working docs had a freehand Gate-2 table with no
+  `Smallest change-list` label, so the scheduler read every file set as unknown.
+- **Added (`mango_sched.py`): `PREFLIGHT: merge_strategy`** — `WARN` when the default branch's recent
+  history is squash or rebase, read with `reconcile.py`'s `merge_strategy`. `waves` takes `--default`.
+- **Added (`mango_sched.py`): `order` prints `STACK BASE: #n`** for every PR another PR is based on, and
+  `--collector N` places the bookkeeping PR last. The fleet's merge order was typed by hand to add it.
+- **Added (`mango_sched.py`): `LANES ESTIMATE:`** names the tickets whose unknown files joined them to
+  every lane, and says to add `touches:`.
+- **Added (`mango_sched.py`): `collect` refuses binary content** — a NUL or control byte in a block or
+  its target file prints `COLLECT: REFUSED` and exits 2, with nothing to apply.
+- **Added (`mango_sched.py`): `row`** prints `FLEET ROW:` with `minutes` measured from `--started`; an
+  unreadable start refuses the line. The fleet's row carried an estimate.
+- **Changed (`orchestrate`):** the handover is one question quoting `LANES:`, `LANES ESTIMATE:` and every
+  non-ok `PREFLIGHT:` line, with scored options; the grant may name a comment on each ticket's own PR;
+  the fleet start is recorded. A human message while a ticket is parked runs the inbox in that reply.
+  Inbox options are scored, with "accept every recommended answer". Each returned runner is stopped.
+  The fleet end moved to the companion `fleet-end.md` (the skill reached its 2000-word page budget): it
+  passes `--collector`, forbids hand-typed counted lines, prints a merge checklist that reads the host's
+  delete-branch-on-merge setting, comments `STACK BASE:` on the parent PR, and runs `row`.
+- **Changed (`ticket-runner`):** run `changelist` before `g2` and reshape an unreadable table; poll a wait
+  by PID, never `pgrep -f`, whose pattern matched its own shell and never ended; stop every background
+  shell and agent before the `RUNNER:` line. 476 → 544 words; the budget entry is raised because each rule
+  is a runner-side step no other file loads.
+- **Changed (`design`):** step 4 requires the literal `Smallest change-list` label and a path per
+  `File/area` cell. 3164 → 3186 words, raised: the label is the scheduler's only anchor.
+- **Changed (`autorun`):** when the handover names it, the `RECONCILE` block is posted as a PR comment;
+  the PR was opened before RECONCILE ran, so the close line never reached the reviewer. 3739 → 3771 words,
+  raised for the same reason.
+- **Added (smoke guard): `orchestrate-handover-lanes`, `orchestrate-park-ask-on-message`.** Eighteen
+  fixtures. `tests/eval/README.md`'s line budget 134 → 136, one row each.
+- **Not changed, and why:** automatic squash recovery, measuring `runner_tokens`, and any project-side
+  shell tooling stay out; the fleet that would show their need has not run.
+
 ## [1.26.0] — 2026-12-04
 
 **The fleet runner schedules instead of queueing.** The second anchor-project fleet reached the tick loop

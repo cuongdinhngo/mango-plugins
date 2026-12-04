@@ -338,6 +338,9 @@ line with `c > 0` at close means those floor conditions were **not verified**, n
 **`q > 0` does not block a merge** — this version stops at the PR and the human merges. It means **read
 this first**.
 
+When the handover authorisation names commenting on this ticket's PR, post the transcribed `RECONCILE`
+block as one comment on that PR; otherwise list it in `DISCLOSURE` as an action for the morning.
+
 **`pending-merge` is a fourth state**: at close `TREE-COMPARISON` is **not run** and is counted
 `pending-merge` — **never holding**, and never reported as verified. Transcribe it as printed, put the
 post-merge command the seed carries (`git fetch <remote>`, then

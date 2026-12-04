@@ -26,9 +26,14 @@ SEATS <seat flags or none> · DEFER <comma-separated globs or none>
    - STAGE plan → `<KEY> --until g2 --base <BASE> --defer <DEFER>` plus the seat flags (it pushes nothing);
    - STAGE build → `<KEY> --resume --base <BASE> --defer <DEFER>` plus the seat flags.
 3. **Never return while an agent you dispatched is still running** — the review seats and the
-   implementer may run in the background; wait for each one's result before the next step.
+   implementer may run in the background; wait for each one's result before the next step. Poll a wait
+   by the PID you recorded (`kill -0 <pid>`), never `pgrep -f`.
 4. Follow `autorun` to its end. When it stops, it has written a `PARK:` line under the working doc's
    `## Session status`; you add nothing to it.
+5. **STAGE plan, before `g2`:** `python3 <mango>/scripts/mango_sched.py changelist --doc <working doc>`
+   must print `CHANGE LIST: readable`. Otherwise reshape the Gate-2 table — label `Smallest change-list`,
+   a `File/area` column, one path per cell — keeping its files, and rerun.
+6. **Before the `RUNNER:` line**, stop every background shell and agent you started that still runs.
 
 ## Never
 

@@ -40,8 +40,10 @@ end to end**. What exists: the scheduler's unit and property tests, a smoke fixt
 two tickets on the golden e2e sample, where the first run found three defects and the second opened both
 PRs and the collector PR with nothing parked and nothing merged (`CHANGELOG.md`, 1.25.0). Its first
 real-project attempt never reached the scheduler's tick loop; 1.25.1 fixes the refusal that stopped it.
-The second reached it but built its tickets one at a time; 1.26.0 fixes the four scheduler causes, and
-no fleet has run on them yet. Its safety
+The second reached it but built its tickets one at a time; 1.26.0 fixes the four scheduler causes. The
+third ran end to end on 1.26.0 — three PRs and the collector PR, one park answered in the inbox, nothing
+merged by the fleet — but its tickets were one lane, so the speed claim is still untested; 1.27.0 cuts
+the human work it needed, and no fleet has run on that yet. Its safety
 boundaries are not Experimental — it never merges, a want-decision parks, a conflict parks.
 
 The **counted-line checker** (`scripts/check_lines.py`, 1.13.0): that the harness
