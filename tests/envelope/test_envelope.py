@@ -2884,6 +2884,125 @@ class TestSchedLanes(unittest.TestCase):
         self.assertNotIn("| PROJ-1 | row |", out)
 
 
+class TestSchedHumanLoad(unittest.TestCase):
+    """1.27.0 — the scheduler prepares what the human would otherwise work out by hand: whether a change
+    list is readable before Gate 2 is reported, the repo's merge strategy before the handover, which PR is
+    a stack's base, the collector's place in the merge order, and a measured FLEET ROW."""
+
+    FREEHAND = ("# PROJ-1 (working doc)\n\n## Phase 2 — Design ✋ Gate 2\n\n### Files to change\n\n"
+                "| File/area | Change |\n|---|---|\n| `src/cli.py` | add the flag |\n| `src/store.py` | read it |\n\n"
+                "- **Gate 2 status:** cleared\n")
+
+    def changelist(self, text):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        p = Path(d, "PROJ-1.work.md")
+        p.write_text(text, encoding="utf-8")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = ms.main(["changelist", "--doc", str(p)])
+        return buf.getvalue(), code
+
+    def test_a_freehand_change_list_without_the_label_is_unreadable_until_labelled(self):
+        out, code = self.changelist(self.FREEHAND)
+        self.assertEqual(code, 2, out)
+        self.assertIn("CHANGE LIST: UNREADABLE | no change list", out)
+        self.assertIn("Smallest change-list", out, "the line says what to write, so the runner can fix it")
+        out, code = self.changelist(self.FREEHAND.replace("### Files to change\n\n",
+                                                          "### Files to change\n\n**Smallest change-list**:\n\n"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("CHANGE LIST: readable | 2 path(s) | src/cli.py, src/store.py", out)
+
+    def test_a_changelist_doc_that_cannot_be_read_is_unreadable_never_readable(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = ms.main(["changelist", "--doc", str(Path(tempfile.gettempdir(), "no-such-PROJ-9.work.md"))])
+        self.assertEqual(code, 2)
+        self.assertIn("CHANGE LIST: UNREADABLE", buf.getvalue())
+
+    def test_preflight_warns_on_a_squash_history_and_is_ok_on_merge_commits(self):
+        r = SchedRepo(self, {"PROJ-1": []})
+        out, _ = r.run("waves")
+        self.assertIn("PREFLIGHT: merge_strategy | WARN | squash-or-rebase", out)
+        self.assertIn("merge the fleet's stacked PRs with a merge commit", out)
+        git(r.dir, "checkout", "-q", "-b", "feat/x")
+        Path(r.dir, "x.txt").write_text("x\n", encoding="utf-8")
+        git(r.dir, "add", "-A")
+        git(r.dir, "commit", "-q", "-m", "x")
+        git(r.dir, "checkout", "-q", "main")
+        git(r.dir, "merge", "-q", "--no-ff", "-m", "merge feat/x", "feat/x")
+        out, _ = r.run("waves")
+        self.assertIn("PREFLIGHT: merge_strategy | ok | merge-commits", out)
+
+    def test_order_names_each_stack_base_and_puts_the_collector_last(self):
+        r = TestSchedLanes.fleet(self)
+        prs = [TestSchedLanes.PR1, TestSchedLanes.PR2, TestSchedLanes.PR3]
+        out, code = r.run("order", "--collector", "12", prs=prs)
+        self.assertEqual(code, 0, out)
+        self.assertIn("MERGE ORDER: PROJ-1 (#6) → PROJ-2 (#7) → PROJ-3 (#9) → bookkeeping (#12)", out)
+        self.assertIn("STACK BASE: #6 (PROJ-1) | base of #7 | merge this PR with a merge commit, never squash", out)
+        self.assertIn("STACK BASE: #7 (PROJ-2) | base of #9", out)
+        self.assertNotIn("STACK BASE: #9", out, "the top of the stack is no one's base")
+        out, _ = r.run("order", prs=prs)
+        self.assertNotIn("bookkeeping", out, "no collector named → none invented")
+
+    def test_unstacked_prs_print_no_stack_base(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["`src/a.py`"], branch="feat/PROJ-1-a")
+        r.plan_doc("PROJ-2", ["`src/b.py`"], branch="feat/PROJ-2-b")
+        out, _ = r.run("order", prs=[{"number": 1, "state": "OPEN", "headRefName": "feat/PROJ-1-a", "baseRefName": "main"},
+                                     {"number": 2, "state": "OPEN", "headRefName": "feat/PROJ-2-b", "baseRefName": "main"}])
+        self.assertNotIn("STACK BASE", out)
+        self.assertNotIn("MERGE HOW", out)
+
+    def test_a_lane_joined_only_by_unknown_files_is_named_an_estimate(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": []})
+        out, _ = r.run("waves")
+        self.assertIn("LANES: 1 lane(s) for 3 ticket(s)", out)
+        self.assertIn("LANES ESTIMATE: PROJ-1, PROJ-2, PROJ-3 | files unknown", out)
+        self.assertIn("add `touches:` to their frontmatter", out)
+        for k, f in (("PROJ-1", "src/a.py"), ("PROJ-2", "src/b.py"), ("PROJ-3", "src/c.py")):
+            r.plan_doc(k, [f"`{f}`"])
+        out, _ = r.run("waves")
+        self.assertNotIn("LANES ESTIMATE", out)
+        self.assertIn("LANES: 3 lane(s)", out)
+
+    def test_collect_refuses_binary_content_and_applies_nothing(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["a.py"], branch="feat/PROJ-1-x", extra="```deferred docs/LEDGER.md\n| PROJ-1 | row |\n```")
+        r.plan_doc("PROJ-2", ["b.py"], branch="feat/PROJ-2-y", extra="```deferred docs/LEDGER.md\n| PROJ-2 | r\x00w |\n```")
+        prs = [{"number": 7, "state": "MERGED", "headRefName": "feat/PROJ-1-x"},
+               {"number": 8, "state": "MERGED", "headRefName": "feat/PROJ-2-y"}]
+        out, code = r.run("collect", prs=prs)
+        self.assertEqual(code, 2, out)
+        self.assertIn("COLLECT: REFUSED | PROJ-2 → docs/LEDGER.md | the block holds binary content", out)
+        self.assertNotIn("| PROJ-1 | row |", out, "a refusal prints no block to apply")
+        r2 = SchedRepo(self, {"PROJ-1": []})
+        Path(r2.dir, "docs", "LEDGER.md").write_bytes(b"| a |\x00\n")
+        r2.plan_doc("PROJ-1", ["a.py"], branch="feat/PROJ-1-x", extra="```deferred docs/LEDGER.md\n| PROJ-1 | row |\n```")
+        out, code = r2.run("collect", prs=prs[:1])
+        self.assertEqual(code, 2, out)
+        self.assertIn("the target file holds binary content", out)
+
+    def test_fleet_row_minutes_are_measured_and_parks_counted(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": []})
+        r.plan_doc("PROJ-1", ["a.py"], branch="feat/PROJ-1-x", extra="```deferred docs/LEDGER.md\n| PROJ-1 | row |\n```")
+        r.plan_doc("PROJ-2", ["b.py"], park="`PARK: want-decision | 1 open item | at 2026-11-28T03:10Z`")
+        r.plan_doc("PROJ-3", ["c.py"], park="`PARK: gate-red | 1 open item | at 2026-11-28T04:10Z`")
+        prs = [{"number": 7, "state": "OPEN", "headRefName": "feat/PROJ-1-x"}]
+        out, code = r.run("row", "--started", "2026-11-28T01:00:00Z", "--now", "2026-11-28T03:05:59Z",
+                          "--runners", "4", prs=prs)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.strip(), "FLEET ROW: tickets=3 pr=1 parked=2 failed=0 minutes=125 runners=4 "
+                                      "runner_tokens=unmeasured parks=gate-red:1,want-decision:1 deferred_blocks=1")
+        self.assertNotIn("PROJ-", out, "counts only, never a key")
+        out, code = r.run("row", "--started", "about an hour ago", prs=prs)
+        self.assertEqual(code, 2, out)
+        self.assertNotIn("FLEET ROW: tickets=", out, "an unreadable start refuses the row; it is never estimated")
+        out, code = r.run("row", prs=prs)
+        self.assertEqual(code, 1, "no --started is a usage error")
+
+
 class TestSchedSafetyProperty(unittest.TestCase):
     """Over random fleets: two writers that share a substantive file or a class are never active together,
     an unknown change list is never admitted beside another writer, and the build cap always holds."""

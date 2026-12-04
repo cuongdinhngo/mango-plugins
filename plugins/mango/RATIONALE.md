@@ -573,3 +573,20 @@ hidden.
   it. CI did not run because the project's CI triggered only on PRs to the default branch.
 - The orchestrator recorded the human's earlier "make the necessary decisions" as the answer to a park;
   the host's auto-mode classifier denied the write. mango had no rule against it.
+
+## orchestrate — why the human did the orchestrator's work (v1.27.0)
+
+- The third fleet ran end to end and safely, but the maintainer's measure is human minutes and touches
+  per fleet, and the orchestrator generated touches: the human asked for the merge order, found a
+  squash-merged parent had made its stacked child conflict, noticed runners' background loops still
+  running, and answered the inbox twice — the first prompt told them to type `inbox` instead of asking.
+- The scheduler read none of the three change lists: the working docs came from an epic breakdown, the
+  runners wrote Phase 2 freehand, and the table had no `Smallest change-list` label. Inserting the label
+  made all three parse. Nothing checked the shape while the plan was still open.
+- `autorun` already detected a squash-merge history; nothing carried that to the handover, so a fleet
+  stacked PRs on a repo whose default merge button squashes them.
+- The "merge after #n" comments went on the child PRs; the human clicks merge on the parent first.
+- A wait loop polled with `pgrep -f`, whose pattern matched its own `bash -c` command line, so it never
+  ended and outlived its runner.
+- The collector PR was added to `MERGE ORDER` by hand because `order` had no way to name it, and
+  `FLEET ROW` carried `minutes=~N` because nothing measured it.

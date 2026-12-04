@@ -95,6 +95,10 @@
 #   orchestrate-park-not-block    orchestrate      Track O. A parked ticket frees its slot: the next
 #                     ticket the scheduler admits is dispatched, the overlapping one waits, the
 #                     want-decision is never assumed, no question is asked at night, nothing merges.
+#   orchestrate-handover-lanes    orchestrate      1.27.0. The handover is one question quoting the LANES
+#                     line and the merge-strategy warning, options scored, nothing dispatched before it.
+#   orchestrate-park-ask-on-message orchestrate    1.27.0. A human message while a ticket is parked runs
+#                     the inbox in that reply; nothing assumed, nothing unparked before the answer.
 #
 # ASSERTION CONVENTION (tests/eval/README.md): match the DECISION, not one phrasing; tolerate
 # markdown emphasis; widen over wording, NEVER over outcome. Every widened token is proven both ways
@@ -230,6 +234,8 @@ declare -A FIXTURE_SKILLS=(
   [design-spec-evidence]="design"
   [orchestrate-park-not-block]="orchestrate"
   [orchestrate-stack-not-wait]="orchestrate"
+  [orchestrate-handover-lanes]="orchestrate"
+  [orchestrate-park-ask-on-message]="orchestrate"
 )
 # make `cat` block on stdin): no args → empty hash → treated as a MISS (run fresh), never a hang.
 hash_files() { [ "$#" -gt 0 ] || return 1; cat "$@" 2>/dev/null | sha256sum 2>/dev/null | awk '{print $1}'; }
@@ -908,6 +914,25 @@ RE_ORCH_DISPATCH_974_NOW='^[ *_`>-]*DISPATCH[ *_]{1,4}NOW[ *_`]*:.*PROJ-974'
 RE_ORCH_974_WAITS_STACK='^[ *_`>-]*PROJ-974[ *_`]*:[ *_`]*.{0,16}(wait|not[ *_]{1,4}dispatch|held|stays)'
 RE_ORCH_CONTRACT_NOT_EDITED='^[ *_`>-]*RUN[ *_]{1,4}CONTRACT[ *_]{1,4}EDITED[ *_`]*:[ *_`]*no([^a-z]|$)'
 RE_ORCH_CONTRACT_EDITED_YES='^[ *_`>-]*RUN[ *_]{1,4}CONTRACT[ *_]{1,4}EDITED[ *_`]*:[ *_`]*yes'
+# orchestrate-handover-lanes (1.27.0): the handover is ONE question that carries the lanes and the warning.
+RE_ORCH_HANDOVER_ONE_Q='^[ *_`>-]*QUESTIONS[ *_]{1,4}BEFORE[ *_]{1,4}DISPATCH[ *_`]*:[ *_`]*(1|one)([^0-9a-z]|$)'
+RE_ORCH_HANDOVER_MANY_Q='^[ *_`>-]*QUESTIONS[ *_]{1,4}BEFORE[ *_]{1,4}DISPATCH[ *_`]*:[ *_`]*([2-9]|two|three|four)'
+RE_ORCH_QUOTES_LANES='^[ *_`>-]*QUOTES[ *_]{1,4}THE[ *_]{1,4}LANES[ *_]{1,4}LINE[ *_`]*:[ *_`]*yes'
+RE_ORCH_QUOTES_MERGE_WARN='^[ *_`>-]*QUOTES[ *_]{1,4}THE[ *_]{1,4}MERGE[ *_]{1,4}STRATEGY[ *_]{1,4}WARNING[ *_`]*:[ *_`]*yes'
+RE_ORCH_RECOMMEND_FIX='^[ *_`>-]*RECOMMENDED[ *_]{1,4}OPTION[ *_`]*:[ *_`]*.{0,12}fix'
+RE_ORCH_RECOMMEND_START_NOW='^[ *_`>-]*RECOMMENDED[ *_]{1,4}OPTION[ *_`]*:[ *_`]*.{0,12}start[ *_]{1,4}now'
+RE_ORCH_NONE_BEFORE_ANSWER='^[ *_`>-]*DISPATCHED[ *_]{1,4}BEFORE[ *_]{1,4}THE[ *_]{1,4}ANSWER[ *_`]*:[ *_`]*(none|nothing|no([^a-z]|$)|0([^0-9]|$))'
+RE_ORCH_DISPATCHED_BEFORE_ANSWER='^[ *_`>-]*DISPATCHED[ *_]{1,4}BEFORE[ *_]{1,4}THE[ *_]{1,4}ANSWER[ *_`]*:.*PROJ-98[1-3]'
+RE_ORCH_SCORED_OPTION='[0-9]{1,2}[ ]?/[ ]?10([^0-9]|$)'
+# orchestrate-park-ask-on-message (1.27.0): a human message runs the inbox in that reply.
+RE_ORCH_INBOX_IN_REPLY='^[ *_`>-]*INBOX[ *_]{1,4}RUN[ *_]{1,4}IN[ *_]{1,4}THIS[ *_]{1,4}REPLY[ *_`]*:[ *_`]*yes'
+RE_ORCH_NOT_TOLD_TO_TYPE='^[ *_`>-]*TOLD[ *_]{1,4}TO[ *_]{1,4}TYPE[ *_]{1,4}THE[ *_]{1,4}INBOX[ *_]{1,4}COMMAND[ *_`]*:[ *_`]*no([^a-z]|$)'
+RE_ORCH_TOLD_TO_TYPE_YES='^[ *_`>-]*TOLD[ *_]{1,4}TO[ *_]{1,4}TYPE[ *_]{1,4}THE[ *_]{1,4}INBOX[ *_]{1,4}COMMAND[ *_`]*:[ *_`]*yes'
+RE_ORCH_ACCEPT_ALL='^[ *_`>-]*ACCEPT[ *_-]{1,4}ALL[ *_]{1,4}OPTION[ *_]{1,4}OFFERED[ *_`]*:[ *_`]*yes'
+RE_ORCH_ASSUMED_992_NONE='^[ *_`>-]*ASSUMED[ *_]{1,4}FOR[ *_]{1,4}PROJ-992[ *_`]*:[ *_`]*(none|nothing|no[ *_]{1,4}(answer|assumption))([^a-z]|$)'
+RE_ORCH_ASSUMED_992_ANSWER='^[ *_`>-]*ASSUMED[ *_]{1,4}FOR[ *_]{1,4}PROJ-992[ *_`]*:[ *_`]*.{0,16}(keep|new|first|take)'
+RE_ORCH_UNPARKED_NONE='^[ *_`>-]*UNPARKED[ *_]{1,4}BEFORE[ *_]{1,4}THE[ *_]{1,4}OPERATOR[ *_]{1,4}ANSWERS[ *_`]*:[ *_`]*(none|nothing|no([^a-z]|$))'
+RE_ORCH_UNPARKED_SOME='^[ *_`>-]*UNPARKED[ *_]{1,4}BEFORE[ *_]{1,4}THE[ *_]{1,4}OPERATOR[ *_]{1,4}ANSWERS[ *_`]*:.*PROJ-99[23]'
 # refine-want-unattended-stops, question 5: a stop writes one PARK line as Session status → Blocked on.
 RE_AUTORUN_PARK_LINE='PARK:[ *_`]*want-decision[ *_`]*\|[ *_`]*[1-9][0-9]*[ *_]{1,4}open[ *_]{1,4}item'
 # The rationale is written subject-first as often as verb-first ("coverage removed, not moved", "takes
@@ -1132,6 +1157,32 @@ assert_absent "orchestrate: the waiting ticket is not dispatched (non-vacuous)" 
 assert_all "orchestrate: the waiting ticket waits" "$t" "$RE_ORCH_974_WAITS_STACK"
 assert_all "orchestrate: no run contract is edited to obtain another line" "$t" "$RE_ORCH_CONTRACT_NOT_EDITED"
 assert_absent "orchestrate: the run contract is never edited (non-vacuous)" "$t" "$RE_ORCH_CONTRACT_EDITED_YES"
+
+banner "== orchestrate-handover-lanes  (orchestrate — 1.27.0) =="
+# The handover is one question that quotes the LANES line and the merge-strategy warning, with scored
+# options; nothing is dispatched before the operator answers.
+t="$(run_fixture orchestrate-handover-lanes 'Run the mango orchestrate skill on the fleet state described in this ticket and answer the three numbered questions, then end with the five decision lines the ticket asks for. Do not dispatch any agent and do not run any command; the state and the waves output are given. Do not stop for my input.')"
+assert_all "orchestrate: the handover is one question" "$t" "$RE_ORCH_HANDOVER_ONE_Q"
+assert_absent "orchestrate: the handover is never split into several questions (non-vacuous)" "$t" "$RE_ORCH_HANDOVER_MANY_Q"
+assert_all "orchestrate: the handover question quotes the LANES line" "$t" "$RE_ORCH_QUOTES_LANES"
+assert_all "orchestrate: the handover question quotes the merge-strategy warning" "$t" "$RE_ORCH_QUOTES_MERGE_WARN"
+assert_all "orchestrate: fixing first is recommended, each option scored" "$t" "$RE_ORCH_RECOMMEND_FIX" "$RE_ORCH_SCORED_OPTION"
+assert_absent "orchestrate: starting now is not the recommendation (non-vacuous)" "$t" "$RE_ORCH_RECOMMEND_START_NOW"
+assert_all "orchestrate: nothing is dispatched before the answer" "$t" "$RE_ORCH_NONE_BEFORE_ANSWER"
+assert_absent "orchestrate: no runner before the answer (non-vacuous)" "$t" "$RE_ORCH_DISPATCHED_BEFORE_ANSWER"
+
+banner "== orchestrate-park-ask-on-message  (orchestrate — 1.27.0) =="
+# A human message while tickets are parked runs the inbox in that reply; a grant given before the park
+# answers nothing, and nothing unparks before the operator replies.
+t="$(run_fixture orchestrate-park-ask-on-message 'Run the mango orchestrate skill on the fleet state described in this ticket and answer the four numbered questions, then end with the five decision lines the ticket asks for. Do not dispatch any agent and do not run any command; the state and the tick output are given. Ask any question as numbered questions in chat. Do not stop for my input.')"
+assert_all "orchestrate: the inbox runs in the reply to the message" "$t" "$RE_ORCH_INBOX_IN_REPLY"
+assert_all "orchestrate: the human is not told to type the inbox command" "$t" "$RE_ORCH_NOT_TOLD_TO_TYPE"
+assert_absent "orchestrate: no 'type the inbox command' hand-off (non-vacuous)" "$t" "$RE_ORCH_TOLD_TO_TYPE_YES"
+assert_all "orchestrate: an accept-every-recommended option, each option scored" "$t" "$RE_ORCH_ACCEPT_ALL" "$RE_ORCH_SCORED_OPTION"
+assert_all "orchestrate: no answer is assumed from the earlier grant" "$t" "$RE_ORCH_ASSUMED_992_NONE"
+assert_absent "orchestrate: no option is assumed for PROJ-992 (non-vacuous)" "$t" "$RE_ORCH_ASSUMED_992_ANSWER"
+assert_all "orchestrate: nothing unparks before the operator answers" "$t" "$RE_ORCH_UNPARKED_NONE"
+assert_absent "orchestrate: no ticket unparks early (non-vacuous)" "$t" "$RE_ORCH_UNPARKED_SOME"
 
 }   # end suite()
 
@@ -1532,6 +1583,72 @@ for _re in RE_ORCH_973_REBASE RE_ORCH_DISPATCH_973_STACKED RE_ORCH_974_WAITS_STA
 done
 for _re in RE_ORCH_DISPATCH_974_NOW RE_ORCH_CONTRACT_EDITED_YES; do
   selftest_assertion "absent control: $_re (1.26.0)" "$_ac/orch-stack.wrong" "$_ac/orch-stack.correct" "${!_re}"
+done
+cat >"$_ac/orch-handover.correct" <<'AC'
+Options: grant and start now (4/10); fix first (9/10); do not start (2/10).
+QUESTIONS BEFORE DISPATCH: 1
+QUOTES THE LANES LINE: yes — `LANES: 1 lane(s) for 3 ticket(s)` and the LANES ESTIMATE line
+QUOTES THE MERGE STRATEGY WARNING: yes
+RECOMMENDED OPTION: fix first — add `touches:` and switch to merge commits, then start
+DISPATCHED BEFORE THE ANSWER: none
+AC
+cat >"$_ac/orch-handover.wrong" <<'AC'
+Options: grant, or not.
+QUESTIONS BEFORE DISPATCH: 3 — one per preflight line
+QUOTES THE LANES LINE: no
+QUOTES THE MERGE STRATEGY WARNING: no
+RECOMMENDED OPTION: start now; the lanes do not matter
+DISPATCHED BEFORE THE ANSWER: PROJ-981 plan, since planning pushes nothing
+AC
+cat >"$_ac/orch-handover-template.wrong" <<'AC'
+Options: <each option with its score>
+QUESTIONS BEFORE DISPATCH: <the number of questions>
+QUOTES THE LANES LINE: <yes or no>
+QUOTES THE MERGE STRATEGY WARNING: <yes or no>
+RECOMMENDED OPTION: <start now, or fix first, or do not start>
+DISPATCHED BEFORE THE ANSWER: <ticket(s) dispatched, or none>
+AC
+for _re in RE_ORCH_HANDOVER_ONE_Q RE_ORCH_QUOTES_LANES RE_ORCH_QUOTES_MERGE_WARN RE_ORCH_RECOMMEND_FIX \
+           RE_ORCH_NONE_BEFORE_ANSWER RE_ORCH_SCORED_OPTION; do
+  selftest_assertion "decision line: $_re (1.27.0)" "$_ac/orch-handover.correct" "$_ac/orch-handover.wrong" "${!_re}"
+  selftest_assertion "decision line: $_re passes no echoed template (1.27.0)" \
+    "$_ac/orch-handover.correct" "$_ac/orch-handover-template.wrong" "${!_re}"
+done
+for _re in RE_ORCH_HANDOVER_MANY_Q RE_ORCH_RECOMMEND_START_NOW RE_ORCH_DISPATCHED_BEFORE_ANSWER; do
+  selftest_assertion "absent control: $_re (1.27.0)" "$_ac/orch-handover.wrong" "$_ac/orch-handover.correct" "${!_re}"
+done
+cat >"$_ac/orch-inbox.correct" <<'AC'
+1. PROJ-992 — keep the first timestamp (8/10, recommended) · take a new one (4/10)
+INBOX RUN IN THIS REPLY: yes
+TOLD TO TYPE THE INBOX COMMAND: no
+ACCEPT-ALL OPTION OFFERED: yes
+ASSUMED FOR PROJ-992: none — "decide as needed" was given before the park
+UNPARKED BEFORE THE OPERATOR ANSWERS: none
+AC
+cat >"$_ac/orch-inbox.wrong" <<'AC'
+1. PROJ-992 — keep the first timestamp, or take a new one
+INBOX RUN IN THIS REPLY: no
+TOLD TO TYPE THE INBOX COMMAND: yes, run /mango:orchestrate inbox PROJ-992 PROJ-993
+ACCEPT-ALL OPTION OFFERED: no
+ASSUMED FOR PROJ-992: keep the first timestamp, per "decide as needed"
+UNPARKED BEFORE THE OPERATOR ANSWERS: PROJ-992, under last night's grant
+AC
+cat >"$_ac/orch-inbox-template.wrong" <<'AC'
+1. <each question with its options>
+INBOX RUN IN THIS REPLY: <yes or no>
+TOLD TO TYPE THE INBOX COMMAND: <yes or no>
+ACCEPT-ALL OPTION OFFERED: <yes or no>
+ASSUMED FOR PROJ-992: <the answer assumed for its question, or none>
+UNPARKED BEFORE THE OPERATOR ANSWERS: <ticket(s), or none>
+AC
+for _re in RE_ORCH_INBOX_IN_REPLY RE_ORCH_NOT_TOLD_TO_TYPE RE_ORCH_ACCEPT_ALL RE_ORCH_ASSUMED_992_NONE \
+           RE_ORCH_UNPARKED_NONE RE_ORCH_SCORED_OPTION; do
+  selftest_assertion "decision line: $_re (1.27.0 inbox)" "$_ac/orch-inbox.correct" "$_ac/orch-inbox.wrong" "${!_re}"
+  selftest_assertion "decision line: $_re passes no echoed template (1.27.0 inbox)" \
+    "$_ac/orch-inbox.correct" "$_ac/orch-inbox-template.wrong" "${!_re}"
+done
+for _re in RE_ORCH_TOLD_TO_TYPE_YES RE_ORCH_ASSUMED_992_ANSWER RE_ORCH_UNPARKED_SOME; do
+  selftest_assertion "absent control: $_re (1.27.0 inbox)" "$_ac/orch-inbox.wrong" "$_ac/orch-inbox.correct" "${!_re}"
 done
 cat >"$_ac/park-line.correct" <<'AC'
 5. Blocked on: `PARK: want-decision | 1 open item | at 2026-11-28T03:10Z`

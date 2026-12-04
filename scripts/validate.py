@@ -2553,7 +2553,7 @@ def validate_counted_line_checker():
 # --- v1.16.0: the per-skill smoke guard ----------------------------------------------------------
 def validate_eval_guard():
     """v1.16.0 — the behavioural eval suite is retired. What replaces it is a per-skill smoke
-    guard (six fixtures at v1.16.0, seven since v1.17.0, eight since v1.19.0, thirteen since Track S, fourteen since S4, fifteen since Track O, sixteen since 1.26.0), and this is the check that keeps it real: each exists, run.sh dispatches
+    guard (six fixtures at v1.16.0, seven since v1.17.0, eight since v1.19.0, thirteen since Track S, fourteen since S4, fifteen since Track O, sixteen since 1.26.0, eighteen since 1.27.0), and this is the check that keeps it real: each exists, run.sh dispatches
     it, and FIXTURE_SKILLS keys it to the skill it exercises — without that key the per-skill trigger
     cannot select it, which is the whole mechanism. A fixture that exists but is never dispatched is
     not coverage; a fixture that is dispatched but not mapped cannot be triggered by a skill edit.
@@ -2604,6 +2604,12 @@ def validate_eval_guard():
         "orchestrate-stack-not-wait": ("orchestrate",
             "1.26.0 — an overlap with an open PR line stacks on its top, moved first by the rebase the "
             "SCHED line names; a run contract is never edited to obtain another line"),
+        "orchestrate-handover-lanes": ("orchestrate",
+            "1.27.0 — the handover is one question quoting the LANES line and the merge-strategy warning, "
+            "its options scored; nothing is dispatched before the answer"),
+        "orchestrate-park-ask-on-message": ("orchestrate",
+            "1.27.0 — a human message while a ticket is parked runs the inbox in that reply; a grant "
+            "given before the park answers nothing"),
     }
     fixtures = ROOT / "tests" / "eval" / "fixtures"
     runsh = ROOT / "tests" / "eval" / "run.sh"
