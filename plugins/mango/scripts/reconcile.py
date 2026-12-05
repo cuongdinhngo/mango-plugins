@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """RECONCILE — the harness runs the commands; the agent reads the verdict.
 
-Stdlib only, no network, and it MUTATES NOTHING. Reads a RUN CONTRACT, executes each condition's
+Stdlib only, no network, and it MUTATES NOTHING: no ref, index, worktree or remote. (The one write any
+shipped check makes is the post-merge TREE-COMPARISON's `git merge-tree --write-tree`: unreferenced
+objects in the object store, which `git gc` prunes.) Reads a RUN CONTRACT, executes each condition's
 `check` command, and prints the counted line. Nothing here is narrated: every count comes from an exit
 status this script observed.
 
@@ -13,9 +15,9 @@ PATH, so the check did not run at all. A check that cannot run must never report
 green exactly where nothing was verified — and it is not BROKEN either, because nothing observed the
 predicate fail. It is UNVERIFIED, and is counted on its own axis.
 
-`pending-merge` is a FOURTH state of the same kind: TREE-COMPARISON (the remote's base against the
-remote's branch) has meaning only once the PR is merged, and an unattended run always closes BEFORE the
-merge. Run at close it is BROKEN by construction on every correct run — a routine BROKEN that trains the
+`pending-merge` is a FOURTH state of the same kind: TREE-COMPARISON (the merged head against the remote's
+branch, and the merge commit against the merged head) has meaning only once the PR is merged, and an
+unattended run always closes BEFORE the merge. Run at close it is BROKEN by construction on every correct run — a routine BROKEN that trains the
 reader to skip the line meant to be read first. So at close it is NOT run and is counted
 `pending-merge`: never HOLDING, never BROKEN, UNVERIFIED until `--phase post-merge` runs it.
 
@@ -28,7 +30,11 @@ Phases
   --phase post-merge
                  after the human merged the PR and fetched. Runs EVERY condition, TREE-COMPARISON
                  included: a BROKEN here means a commit landed on the branch beyond what the merge
-                 carried, or something is stranded on this machine. When every declared condition
+                 carried, or something is stranded on this machine. `--pr FILE` is the PR host's view
+                 of the merged PR as JSON — `state`, `headRefOid`, `mergeCommit.oid` (gh: `gh pr view
+                 <branch> --json state,headRefOid,mergeCommit`); the generated TREE-COMPARISON reads
+                 both commits from it. Without it that condition is COULD-NOT-RUN (unverified, never
+                 holding); a state other than MERGED is BROKEN. When every declared condition
                  holds, it prints `DONE` and the command that removes the contract: the contract has
                  nothing left to check. It never removes the file itself.
 
@@ -39,13 +45,14 @@ destructive acts (closing the PR, rewriting the branch) an unattended run may ne
 measured to be inert, so it is gone rather than left as ceremony — and with nothing consuming them,
 `force-broken` / `force-holding` are no longer contract grammar either. NOTHING REMAINING HERE MUTATES
 GIT STATE: the only commands this script runs are each condition's `check`, and the shipped floor's
-checks are read-only (`git diff --quiet`, `git rev-parse --verify`, `gh pr view`).
+checks are read-only (`git diff --quiet`, `git rev-parse --verify`, `gh pr view`) but for the object
+write above.
 
 The `t0` run is KEPT and unchanged — it is the part that earned its claim: every bound condition
 observed in its FAILING state against the real world before any work exists, in about two seconds.
 
 Subcommands
-  run             <contract> --phase t0|close|post-merge [--repo DIR]
+  run             <contract> --phase t0|close|post-merge [--repo DIR] [--pr FILE (post-merge only)]
   merge-strategy  --repo DIR [--base main]
 
 Exit codes: 0 ok · 2 the contract does not parse, or a t0 condition reports HOLDING or could-not-run ·
@@ -56,7 +63,12 @@ import sys
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 
-from run_contract import NO_SHELL, UNBOUND_RE, ContractError, parse, sh  # noqa: E402
+import json  # noqa: E402
+import re  # noqa: E402
+
+from run_contract import (  # noqa: E402
+    MERGE_COMMIT_ENV, MERGED_HEAD_ENV, NO_SHELL, UNBOUND_RE, ContractError, parse, sh,
+)
 
 HOLDING = "HOLDING"
 BROKEN = "BROKEN"
@@ -66,9 +78,10 @@ PENDING_MERGE = "PENDING-MERGE"
 PHASES = ("t0", "close", "post-merge")
 # The floor condition whose meaning begins at the merge.
 POST_MERGE_ONLY = "TREE-COMPARISON"
+OID_RE = re.compile(r"^[0-9a-f]{7,40}$")
 
 
-def evaluate(cond, repo=None):
+def evaluate(cond, repo=None, env=None):
     """Run one condition's check. Exit 0 == HOLDING, anything else == BROKEN.
 
     A check whose named shell is not on PATH did not run at all: it is COULD-NOT-RUN, never HOLDING
@@ -76,16 +89,44 @@ def evaluate(cond, repo=None):
     check = cond["fields"].get("check", "")
     if UNBOUND_RE.search(check):
         return UNBOUND, "not bound — never run"
-    status, output = sh(check, repo=repo)
+    status, output = sh(check, repo=repo, env=env)
     if status == NO_SHELL:
         return COULD_NOT_RUN, output
     return (HOLDING if status == 0 else BROKEN), output
 
 
-def reconcile(text, phase, repo=None):
-    """Run every condition and return (lines, exit_status)."""
+def read_pr(text):
+    """The PR host's view of the merged PR (`--pr FILE`): {state, head, merge}. Raises ValueError."""
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"--pr is not JSON: {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("state"), str):
+        raise ValueError("--pr must be one PR's JSON with a string `state`")
+    merge = data.get("mergeCommit") or {}
+    pr = {"state": data["state"].upper(), "head": str(data.get("headRefOid") or ""),
+          "merge": str(merge.get("oid") or "") if isinstance(merge, dict) else ""}
+    if pr["state"] == "MERGED" and not (OID_RE.match(pr["head"]) and OID_RE.match(pr["merge"])):
+        raise ValueError("--pr says MERGED but `headRefOid` and `mergeCommit.oid` are not both commit ids")
+    return pr
+
+
+def merged_view(cond, pr, repo):
+    """Post-merge TREE-COMPARISON in the generated spelling: it compares the PR host's two commits."""
+    if pr is None:
+        return COULD_NOT_RUN, ("no --pr given — this check compares the PR's merged head and merge commit, "
+                               "which only the PR host knows; unverified, never holding")
+    if pr["state"] != "MERGED":
+        return BROKEN, f"the PR is not merged (state: {pr['state']}) — there is no merge to compare"
+    return evaluate(cond, repo=repo, env={MERGED_HEAD_ENV: pr["head"], MERGE_COMMIT_ENV: pr["merge"]})
+
+
+def reconcile(text, phase, repo=None, pr=None):
+    """Run every condition and return (lines, exit_status). `pr` (post-merge only) is `read_pr`'s view."""
     if phase not in PHASES:
         raise ValueError(f"unknown phase '{phase}' — one of {', '.join(PHASES)}")
+    if pr is not None and phase != "post-merge":
+        raise ValueError("--pr is read at --phase post-merge only")
     header, conditions = parse(text)
     declared = len(conditions)
     rerun = holding = broken = unbound = could_not_run = pending = 0
@@ -96,6 +137,11 @@ def reconcile(text, phase, repo=None):
                 and cond["fields"].get("origin") == "floor"
                 and not UNBOUND_RE.search(cond["fields"].get("check", ""))):
             state, output = PENDING_MERGE, "not run before the merge — run --phase post-merge after it"
+        elif (phase == "post-merge" and cond["id"] == POST_MERGE_ONLY
+              and cond["fields"].get("origin") == "floor"
+              and MERGED_HEAD_ENV in cond["fields"].get("check", "")
+              and not UNBOUND_RE.search(cond["fields"].get("check", ""))):
+            state, output = merged_view(cond, pr, repo)
         else:
             state, output = evaluate(cond, repo=repo)
         if state == PENDING_MERGE:
@@ -157,9 +203,9 @@ def reconcile(text, phase, repo=None):
         )
     if phase in ("close", "post-merge") and could_not_run > 0:
         lines.append(
-            f"  COULD NOT RUN: {could_not_run} condition(s) — the named shell was unavailable, so "
-            "these are UNVERIFIED, not holding. A check that cannot run never reports holding; treat "
-            "each as unknown and re-run it where the shell exists."
+            f"  COULD NOT RUN: {could_not_run} condition(s) — the named shell was unavailable, or the "
+            "PR host's view (--pr) was not given, so these are UNVERIFIED, not holding. A check that "
+            "cannot run never reports holding; treat each as unknown and re-run it with what it lacked."
         )
     return lines, (2 if strikes else 0)
 
@@ -220,7 +266,17 @@ def main(argv):
             if phase not in PHASES:
                 print(f"reconcile: unknown phase '{phase}' — one of {', '.join(PHASES)}")
                 return 1
-            lines, status = reconcile(text, phase, repo=opt("--repo"))
+            pr = None
+            if "--pr" in args:
+                if phase != "post-merge":
+                    print("reconcile: --pr is read at --phase post-merge only")
+                    return 1
+                try:
+                    pr = read_pr(open(opt("--pr"), encoding="utf-8").read())
+                except ValueError as exc:
+                    print(f"reconcile: {exc}")
+                    return 1
+            lines, status = reconcile(text, phase, repo=opt("--repo"), pr=pr)
             if any(line.startswith("  DONE:") for line in lines):
                 lines.append(f"    rm {args[0]}")
             print("\n".join(lines))

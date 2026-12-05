@@ -25,6 +25,7 @@ Exit codes: 0 ok · 2 the contract does not parse / refuses to bind · 1 usage o
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -85,11 +86,36 @@ PATH_TOKEN_RE = re.compile(r"^[A-Za-z0-9._/@+-]+$")
 CHANGED_PATHS = "UNBOUND ${CHANGED_PATHS}"
 
 
-def tree_check(base_branch, branch, remote, paths=CHANGED_PATHS):
-    """The ONE spelling of TREE-COMPARISON: the remote's base against the remote's branch, on the
-    approved change list. It is meaningful only after the merge — RECONCILE counts it `pending-merge`
-    at close and runs it at `post-merge`. Both sides are the REMOTE's refs: a correction committed but
-    never pushed is LOCAL-HEAD-PUSHED's case, not this one's."""
+# The PR host's view of the merged PR, handed to the check by `reconcile.py --phase post-merge --pr FILE`
+# as environment variables: the PR's head when it was merged, and the commit the merge made. The check
+# stays git-only — no PR host is named in a contract.
+MERGED_HEAD_ENV = "MANGO_MERGED_HEAD"
+MERGE_COMMIT_ENV = "MANGO_MERGE_COMMIT"
+
+
+def tree_check(branch, remote, paths=CHANGED_PATHS):
+    """The ONE spelling of TREE-COMPARISON (since 1.30.0), meaningful only after the merge — RECONCILE
+    counts it `pending-merge` at close and runs it at `post-merge` with the PR host's view of the merge.
+    Two predicates, both git-only and both indifferent to the merge strategy:
+      1. the merge commit carries the merged head: merging that head into it changes no file;
+      2. nothing landed on the REMOTE's branch after the merge over the approved change list: the
+         merged head and the remote branch have the same tree there (an added or a reverted change
+         both differ). A correction committed but never pushed is LOCAL-HEAD-PUSHED's case.
+    Never the default branch's tree: it moves after the merge, and before it a squash folds in what
+    the default branch already had — both read BROKEN on a correct run. Never an ancestry predicate."""
+    h, m = "${%s}" % MERGED_HEAD_ENV, "${%s}" % MERGE_COMMIT_ENV
+    return (
+        f'test -n "{h}" && test -n "{m}" && '
+        f'test "$(git merge-tree --write-tree "{m}" "{h}")" = "$(git rev-parse "{m}^{{tree}}")" && '
+        f'git diff --quiet "{h}" {remote}/{branch} -- {paths}'
+    )
+
+
+def legacy_tree_check(base_branch, branch, remote, paths=CHANGED_PATHS):
+    """The spelling 1.21.0–1.29.0 wrote: the remote's base against the remote's branch. Never written
+    since 1.30.0 — it reads BROKEN after a squash once the default branch moved, and against a stack
+    base after any merge. Still ACCEPTED, exactly, so a contract written before the upgrade can be
+    reconciled after it; it runs as written."""
     return f"git diff --quiet {remote}/{base_branch} {remote}/{branch} -- {paths}"
 
 
@@ -123,9 +149,17 @@ def generated_checks(header):
         return {}, reasons
     branch, remote = header["branch"], header["remote"]
     return {
-        "TREE-COMPARISON": tree_check(base.group("branch"), branch, remote),
+        "TREE-COMPARISON": tree_check(branch, remote),
         "LOCAL-HEAD-PUSHED": head_check(branch, remote),
     }, []
+
+
+def legacy_tree_prefix(header):
+    """The pre-1.30.0 TREE-COMPARISON spelling up to its path list, or None."""
+    base = BASE_RE.match(header.get("base", ""))
+    if not base:
+        return None
+    return legacy_tree_check(base.group("branch"), header["branch"], header["remote"])[: -len(CHANGED_PATHS)]
 
 
 def check_generated(header, conditions):
@@ -145,8 +179,11 @@ def check_generated(header, conditions):
     tree = by_id.get("TREE-COMPARISON")
     if tree is not None:
         chk = tree["fields"].get("check", "")
-        prefix = canon["TREE-COMPARISON"][: -len(CHANGED_PATHS)]
-        paths = chk[len(prefix):] if chk.startswith(prefix) else None
+        paths = None
+        for prefix in (canon["TREE-COMPARISON"][: -len(CHANGED_PATHS)], legacy_tree_prefix(header)):
+            if prefix and chk.startswith(prefix):
+                paths = chk[len(prefix):]
+                break
         if paths is None or not (
             paths == CHANGED_PATHS
             or (paths.split() and all(PATH_TOKEN_RE.match(t) for t in paths.split()))
@@ -169,7 +206,7 @@ class ContractError(Exception):
         super().__init__("; ".join(reasons))
 
 
-def sh(command, repo=None, timeout=120):
+def sh(command, repo=None, timeout=120, env=None):
     """Run a shell command in an EXPLICIT, NAMED shell; return (status, output). Never raises.
 
     The command is invoked as `bash -c <command>` — never `shell=True`, which hands the choice of
@@ -185,7 +222,8 @@ def sh(command, repo=None, timeout=120):
         # re-resolve it (on Windows the WindowsApps WSL alias shadows a real bash), which is exactly
         # the host-picks-the-shell defect this fix removes.
         proc = subprocess.run(
-            [shell, "-c", command], cwd=repo, capture_output=True, text=True, timeout=timeout
+            [shell, "-c", command], cwd=repo, capture_output=True, text=True, timeout=timeout,
+            env=dict(os.environ, **env) if env else None,
         )
         return proc.returncode, (proc.stdout + proc.stderr).strip()
     except Exception as exc:  # noqa: BLE001 — a broken command is data, never a crash
@@ -524,7 +562,9 @@ def disclosure_seed(header, conditions, contract_path="<contract>"):
         "PR is merged, so RECONCILE at close counts it `pending-merge`, never holding. After merging, "
         f"run: git fetch {header.get('remote', 'origin')} && python3 "
         f"{header.get('plugin-path', '<mango>')}/scripts/reconcile.py run {contract_path} "
-        f"--phase post-merge --repo {header.get('repo', '.')}"
+        f"--phase post-merge --repo {header.get('repo', '.')} --pr <pr.json> — where <pr.json> is the "
+        "PR host's view of the merged PR as JSON with state, headRefOid and mergeCommit (with gh: "
+        f"gh pr view {header.get('branch', '<branch>')} --json state,headRefOid,mergeCommit > <pr.json>)"
     )
     out.append(
         "  4. This list is the ONE artifact nothing can check: only the agent knows what it chose "

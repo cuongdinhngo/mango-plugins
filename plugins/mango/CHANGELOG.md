@@ -5,6 +5,49 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.30.0] — 2026-12-05
+
+**The post-merge `TREE-COMPARISON` holds on a correct run whatever the merge strategy, and still breaks
+on a commit that landed on the branch after the merge.** After the anchor project's fourth fleet,
+post-merge `RECONCILE` read `TREE-COMPARISON: BROKEN` on correct runs. One ticket's check compared the
+default branch to the branch over its files, and later PRs had touched those files. A stacked ticket's
+check compared against its stack base, which means nothing after the merge. The human re-derived every
+condition by hand. Aggregate facts only.
+
+- **Changed (`run_contract.py`): the generated `TREE-COMPARISON`.** It no longer reads the default
+  branch or the stack base. It checks two things, both git-only:
+  1. The merge commit carries the PR's merged head: merging that head into it changes no file.
+  2. The merged head's tree equals `<remote>/<branch>`'s over the approved change list.
+
+  A change added or reverted on the branch after the merge both differ. Squash, rebase and merge-commit
+  merges all hold. Envelope tests cover each strategy, the default branch moving before and after the
+  merge, a stacked ticket, a correction and a partial revert pushed after the merge, and a merge commit
+  that does not carry the head. A mutation of either predicate turns at least one of them red. Needs
+  git ≥ 2.38 (`merge-tree --write-tree`); an older git reads BROKEN, never holding.
+- **Added (`reconcile.py`): `--pr FILE` at `--phase post-merge`.** The two commits come from the PR
+  host's view of the merged PR (`state`, `headRefOid`, `mergeCommit.oid`; with gh:
+  `gh pr view <branch> --json state,headRefOid,mergeCommit`). Without `--pr`, `TREE-COMPARISON` is
+  `could-not-run` (unverified, never holding, no `DONE`). A state other than `MERGED` is `BROKEN`.
+  `--pr` is refused at any other phase. The contract names no PR host, and the check reads the commits
+  from two environment variables that only `reconcile` sets. Run by hand without them, it reads BROKEN.
+- **Changed (`reconcile.py` docstring):** it still changes no ref, index, worktree or remote. The new
+  `merge-tree --write-tree` writes unreferenced objects to the object store, which `git gc` prunes. The
+  docstring now says so instead of claiming no write at all.
+- **Changed (`autorun`):** the post-merge command it hands over passes `--pr <file>`, and the
+  disclosure seed carries the gh form. `SKILL.md` 3805 → 3800 words. The skill's sentence on why a grep
+  or an ancestry predicate is refused moved out; `RATIONALE.md` already carries it.
+- **Kept, and why:** a contract written by 1.21.0–1.29.0 still validates and runs its old check exactly
+  as written, so a run that closed before the upgrade can be reconciled after it. Only `write` changed.
+  The validator's refusals of a content grep and an ancestry predicate are unchanged.
+- **Changed (validator):** new checks require both predicates, the remote branch, no comparison against
+  the default branch or a stack base, `--pr` in the seed, the skill and the e2e judge, and the
+  could-not-run on a missing view. Each was shown to fail on a planted violation.
+- **Added (smoke guard): `autorun-post-merge-handoff`.** Twenty-two fixtures.
+  `tests/eval/README.md`'s line budget 139 → 140, one row.
+- **Not changed, and why:** when the remote branch was deleted at merge and the fetch pruned it, the
+  check still reads BROKEN, with the `unknown revision` note it carried before. Reading that as
+  "nothing can land on a deleted branch" would turn a missing ref into a pass.
+
 ## [1.29.0] — 2026-12-05
 
 **After a squash-merged stack base, the fleet runner prepares the child's merge and asks; a dependency

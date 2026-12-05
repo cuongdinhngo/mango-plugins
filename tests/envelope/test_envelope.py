@@ -69,7 +69,7 @@ DEFAULTS = dict(
     tree_value="deadbee (exit 0)",
     # v1.21.0 — the two generated floor checks, exactly as `run_contract.py write` renders them
     # (TREE-COMPARISON bound at Gate 2 to the approved change list).
-    tree_check=rc.tree_check("main", "feat/PROJ-1-x", "origin", "a.txt"),
+    tree_check=rc.tree_check("feat/PROJ-1-x", "origin", "a.txt"),
     head_check=rc.head_check("feat/PROJ-1-x", "origin"),
     base="main@deadbee",
     branch="feat/PROJ-1-x",
@@ -570,7 +570,7 @@ class TestGeneratedFloor(unittest.TestCase):
         sha = git(self.tmp, "rev-parse", "main").stdout.strip()
         text = rc.write(self.spec(), repo=self.tmp)
         self.assertIn(f"base: main@{sha}", text)
-        self.assertIn("check: " + rc.tree_check("main", "feat/PROJ-1-x", "origin"), text)
+        self.assertIn("check: " + rc.tree_check("feat/PROJ-1-x", "origin"), text)
         self.assertIn("check: " + rc.head_check("feat/PROJ-1-x", "origin"), text)
         self.assertIn("statement: " + rc.FLOOR["TREE-COMPARISON"], text)
         rc.validate(text, "t0")
@@ -629,7 +629,7 @@ class TestGeneratedFloor(unittest.TestCase):
         self.assertTrue(any("plain ref name" in r for r in ctx.exception.reasons))
 
     def test_the_unbound_path_list_is_refused_past_gate2(self):
-        text = contract(tree_check=rc.tree_check("main", "feat/PROJ-1-x", "origin"))
+        text = contract(tree_check=rc.tree_check("feat/PROJ-1-x", "origin"))
         rc.validate(text, "t0")
         with self.assertRaises(rc.ContractError):
             rc.validate(text, "gate2")
@@ -666,15 +666,22 @@ class TestPendingMergeAndPostMerge(unittest.TestCase):
         return bare, work
 
     def _squash_merge_on_origin(self, bare):
-        """The human's squash merge, done in a separate clone and pushed to main."""
+        """The human's squash merge, done in a separate clone and pushed to main. Returns the PR host's
+        view of it: the merged head and the squash commit."""
         other = os.path.join(self.tmp, "merger")
         subprocess.run(["git", "clone", "-q", bare, other], capture_output=True)
+        head = git(other, "rev-parse", "origin/feat/PROJ-1-x").stdout.strip()
         git(other, "merge", "-q", "--squash", "origin/feat/PROJ-1-x")
         git(other, "commit", "-qm", "squash: work (#1)")
         git(other, "push", "-q", "origin", "main")
+        return merged_pr(head, git(other, "rev-parse", "HEAD").stdout.strip())
 
     def _text(self):
         return contract(pr_check="true")
+
+    def _post(self, work, pr):
+        lines, status = reconcile.reconcile(self._text(), "post-merge", repo=work, pr=pr)
+        return "\n".join(lines), status
 
     def test_close_counts_tree_comparison_pending_never_holding(self):
         bare, work = self._pushed_branch()
@@ -687,50 +694,71 @@ class TestPendingMergeAndPostMerge(unittest.TestCase):
         self.assertNotIn("READ THIS FIRST", joined)
 
     def test_the_correct_form_run_before_the_merge_is_broken_by_construction(self):
-        """Why it is not run at close: before the merge the base cannot carry the PR."""
+        """Why it is not run at close: before the merge there is no merge to compare."""
         bare, work = self._pushed_branch()
-        lines, _ = reconcile.reconcile(self._text(), "post-merge", repo=work)
-        self.assertIn("TREE-COMPARISON: BROKEN", "\n".join(lines))
+        joined, _ = self._post(work, {"state": "OPEN", "head": "", "merge": ""})
+        self.assertIn("TREE-COMPARISON: BROKEN — the PR is not merged (state: OPEN)", joined)
+        self.assertNotIn("DONE:", joined)
 
     def test_post_merge_after_a_clean_squash_holds(self):
         bare, work = self._pushed_branch()
-        self._squash_merge_on_origin(bare)
+        pr = self._squash_merge_on_origin(bare)
         git(work, "fetch", "-q", "origin")
-        lines, status = reconcile.reconcile(self._text(), "post-merge", repo=work)
-        joined = "\n".join(lines)
+        joined, status = self._post(work, pr)
         self.assertIn("3 holding | 0 BROKEN | 0 UNBOUND | 0 could-not-run | 0 pending-merge", joined)
         self.assertIn("DONE: every condition holds after the merge", joined)
+
+    def test_post_merge_without_the_pr_view_is_could_not_run_never_holding(self):
+        """1.30.0 — the merged head and merge commit only the PR host knows: no --pr, no verdict."""
+        bare, work = self._pushed_branch()
+        self._squash_merge_on_origin(bare)
+        git(work, "fetch", "-q", "origin")
+        joined, _ = self._post(work, None)
+        self.assertIn("2 holding | 0 BROKEN | 0 UNBOUND | 1 could-not-run | 0 pending-merge", joined)
+        self.assertIn("TREE-COMPARISON: COULD-NOT-RUN — no --pr given", joined)
+        self.assertNotIn("DONE:", joined)
+
+    def test_the_check_run_by_hand_without_the_view_is_broken(self):
+        """Outside reconcile the two variables are unset: the check refuses, it never holds."""
+        bare, work = self._pushed_branch()
+        self._squash_merge_on_origin(bare)
+        git(work, "fetch", "-q", "origin")
+        cond = {"id": "TREE-COMPARISON", "fields": {"check": DEFAULTS["tree_check"]}}
+        self.assertEqual(reconcile.evaluate(cond, repo=work)[0], reconcile.BROKEN)
 
     def test_post_merge_done_prints_the_removal_command_and_deletes_nothing(self):
         """1.21.1 — the contract's end of life: the script says it may go, the human removes it."""
         bare, work = self._pushed_branch()
-        self._squash_merge_on_origin(bare)
+        pr = self._squash_merge_on_origin(bare)
         git(work, "fetch", "-q", "origin")
+        pr_file = os.path.join(self.tmp, "pr.json")
+        Path(pr_file).write_text(json.dumps({"state": "MERGED", "headRefOid": pr["head"],
+                                             "mergeCommit": {"oid": pr["merge"]}}), encoding="utf-8")
         path = os.path.join(self.tmp, "run-contract-PROJ-1.txt")
         Path(path).write_text(self._text(), encoding="utf-8")
         out = subprocess.run([sys.executable, str(SCRIPTS / "reconcile.py"), "run", path,
-                              "--phase", "post-merge", "--repo", work], capture_output=True, encoding="utf-8")
+                              "--phase", "post-merge", "--repo", work, "--pr", pr_file],
+                             capture_output=True, encoding="utf-8")
         self.assertEqual(out.returncode, 0, out.stdout)
         self.assertIn(f"    rm {path}", out.stdout)
         self.assertTrue(os.path.exists(path), "reconcile must never delete the contract itself")
 
     def test_no_done_line_unless_every_condition_holds(self):
         bare, work = self._pushed_branch()
-        lines, _ = reconcile.reconcile(self._text(), "post-merge", repo=work)   # not merged: BROKEN
-        self.assertNotIn("DONE:", "\n".join(lines))
+        joined, _ = self._post(work, {"state": "OPEN", "head": "", "merge": ""})   # not merged: BROKEN
+        self.assertNotIn("DONE:", joined)
         lines, _ = reconcile.reconcile(self._text(), "close", repo=work)
         self.assertNotIn("DONE:", "\n".join(lines))
 
     def test_post_merge_a_correction_pushed_after_the_merge_is_BROKEN(self):
         """The incident TREE-COMPARISON exists for — and the refused remote-vs-local form HOLDS on it."""
         bare, work = self._pushed_branch()
-        self._squash_merge_on_origin(bare)
+        pr = self._squash_merge_on_origin(bare)
         Path(work, "a.txt").write_text("one\ntwo\nthree\n", encoding="utf-8")
         git(work, "commit", "-qam", "correction after merge")
         git(work, "push", "-q", "origin", "feat/PROJ-1-x")
         git(work, "fetch", "-q", "origin")
-        lines, _ = reconcile.reconcile(self._text(), "post-merge", repo=work)
-        joined = "\n".join(lines)
+        joined, _ = self._post(work, pr)
         self.assertIn("TREE-COMPARISON: BROKEN", joined)
         self.assertIn("READ THIS FIRST", joined)
         false_green = {"id": "T", "fields": {
@@ -738,13 +766,13 @@ class TestPendingMergeAndPostMerge(unittest.TestCase):
         self.assertEqual(reconcile.evaluate(false_green, repo=work)[0], reconcile.HOLDING)
 
     def test_an_unbound_tree_comparison_at_close_is_unbound_not_pending(self):
-        text = contract(tree_check=rc.tree_check("main", "feat/PROJ-1-x", "origin"), pr_check="false")
+        text = contract(tree_check=rc.tree_check("feat/PROJ-1-x", "origin"), pr_check="false")
         lines, _ = reconcile.reconcile(text, "close", repo=self.tmp)
         self.assertIn("1 UNBOUND | 0 could-not-run | 0 pending-merge", "\n".join(lines))
 
     def test_t0_is_unchanged_the_generated_floor_starts_the_run(self):
         repo = new_repo(os.path.join(self.tmp, "r"))
-        text = contract(tree_check=rc.tree_check("main", "feat/PROJ-1-x", "origin"), pr_check="false")
+        text = contract(tree_check=rc.tree_check("feat/PROJ-1-x", "origin"), pr_check="false")
         lines, status = reconcile.reconcile(text, "t0", repo=repo)
         self.assertEqual(status, 0, "\n".join(lines))
         self.assertIn("0 holding", "\n".join(lines))
@@ -764,6 +792,185 @@ class TestPendingMergeAndPostMerge(unittest.TestCase):
         self.assertIn("POST-MERGE: TREE-COMPARISON is NOT verified by this run", seed)
         self.assertIn("reconcile.py run .mango/c.txt --phase post-merge", seed)
         self.assertIn("git fetch origin", seed)
+        self.assertIn("--pr <pr.json>", seed)
+        self.assertIn("gh pr view feat/PROJ-1-x --json state,headRefOid,mergeCommit", seed)
+
+
+def merged_pr(head, merge):
+    return {"state": "MERGED", "head": head, "merge": merge}
+
+
+def git_at_least(major, minor):
+    found = re.search(r"(\d+)\.(\d+)", subprocess.run(["git", "--version"], capture_output=True,
+                                                     text=True).stdout or "")
+    return bool(found) and (int(found.group(1)), int(found.group(2))) >= (major, minor)
+
+
+@unittest.skipUnless(git_at_least(2, 38), "git merge-tree --write-tree needs git >= 2.38")
+class TestTreeComparisonSurvivesTheMergeStrategy(unittest.TestCase):
+    """1.30.0 — the post-merge TREE-COMPARISON compares the merged head to the remote branch, and the merge
+    commit to the merged head; never the default branch's tree. N4: after squash merges a fleet read
+    BROKEN on correct runs — the default branch had moved over the same files, and a stacked ticket's
+    check compared against its stack base — and every condition was re-derived by hand."""
+
+    BRANCH = "feat/PROJ-1-x"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.repo = new_repo(os.path.join(self.tmp, "r"))
+        Path(self.repo, "a.txt").write_text("a\nb\nc\nd\ne\nf\ng\n", encoding="utf-8")
+        Path(self.repo, "t.md").write_text("h\nr0\n", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "files")
+        self.base = self.rev("main")
+        git(self.repo, "checkout", "-q", "-b", self.BRANCH)
+        self.edit("a.txt", "b", "B1")
+        self.edit("t.md", "r0", "r0\nr1")
+        git(self.repo, "commit", "-qam", "one")
+        self.edit("a.txt", "c", "C1")
+        git(self.repo, "commit", "-qam", "two")
+        self.head = self.rev(self.BRANCH)
+        git(self.repo, "checkout", "-q", "main")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def rev(self, ref):
+        return git(self.repo, "rev-parse", ref).stdout.strip()
+
+    def edit(self, name, old, new):
+        p = Path(self.repo, name)
+        p.write_text(p.read_text(encoding="utf-8").replace(old + "\n", new + "\n", 1), encoding="utf-8")
+
+    def publish(self):
+        """The remote-tracking refs a fetch would leave: main and the branch, as they are now."""
+        for ref in ("main", self.BRANCH):
+            git(self.repo, "update-ref", f"refs/remotes/origin/{ref}", self.rev(ref))
+
+    def squash(self, branch=None):
+        git(self.repo, "merge", "-q", "--squash", branch or self.BRANCH)
+        git(self.repo, "commit", "-qm", "squash (#1)")
+        return self.rev("HEAD")
+
+    def verdict(self, pr, paths="a.txt t.md", branch=None):
+        cond = {"id": "TREE-COMPARISON", "fields": {"origin": "floor", "check": rc.tree_check(
+            branch or self.BRANCH, "origin", paths)}}
+        return reconcile.merged_view(cond, pr, self.repo)
+
+    def test_squash_after_the_default_branch_moved_on_the_same_files_holds(self):
+        """The N4 case: drift before the merge (folded into the squash) and after it (later PRs)."""
+        self.edit("a.txt", "g", "G0")
+        git(self.repo, "commit", "-qam", "drift before the merge")
+        merge = self.squash()
+        self.edit("t.md", "r1", "r1\nr2")
+        git(self.repo, "commit", "-qam", "a later PR appends a row")
+        self.publish()
+        self.assertEqual(self.verdict(merged_pr(self.head, merge))[0], reconcile.HOLDING)
+        legacy = {"id": "T", "fields": {"check": rc.legacy_tree_check("main", self.BRANCH, "origin", "a.txt t.md")}}
+        self.assertEqual(reconcile.evaluate(legacy, repo=self.repo)[0], reconcile.BROKEN,
+                         "the pre-1.30.0 spelling reads this correct run BROKEN")
+
+    def test_a_correction_pushed_after_the_merge_is_broken(self):
+        merge = self.squash()
+        git(self.repo, "checkout", "-q", self.BRANCH)
+        Path(self.repo, "a.txt").write_text("late\n", encoding="utf-8")
+        git(self.repo, "commit", "-qam", "correction after the merge")
+        git(self.repo, "checkout", "-q", "main")
+        self.publish()
+        self.assertEqual(self.verdict(merged_pr(self.head, merge))[0], reconcile.BROKEN)
+
+    def test_a_partial_revert_pushed_after_the_merge_is_broken(self):
+        """A re-merge alone would hold here: the revert's side equals the base, so the merge keeps M."""
+        merge = self.squash()
+        git(self.repo, "checkout", "-q", self.BRANCH)
+        self.edit("a.txt", "C1", "c")
+        git(self.repo, "commit", "-qam", "revert part of the PR after the merge")
+        git(self.repo, "checkout", "-q", "main")
+        self.publish()
+        self.assertEqual(self.verdict(merged_pr(self.head, merge))[0], reconcile.BROKEN)
+
+    def test_a_merge_commit_holds(self):
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "other work")
+        git(self.repo, "merge", "-q", "--no-ff", self.BRANCH, "-m", "merge (#1)")
+        self.publish()
+        self.assertEqual(self.verdict(merged_pr(self.head, self.rev("HEAD")))[0], reconcile.HOLDING)
+
+    def test_a_rebase_merge_holds(self):
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "other work")
+        git(self.repo, "cherry-pick", f"{self.base}..{self.head}")
+        self.publish()
+        self.assertEqual(self.verdict(merged_pr(self.head, self.rev("HEAD")))[0], reconcile.HOLDING)
+
+    def test_a_merge_commit_that_does_not_carry_the_head_is_broken(self):
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "not the PR")
+        self.publish()
+        self.assertEqual(self.verdict(merged_pr(self.head, self.rev("HEAD")))[0], reconcile.BROKEN)
+
+    def test_a_stacked_ticket_squashed_after_its_base_holds(self):
+        """The stack base is never compared: the child's own head and merge are."""
+        self.squash()                                         # the parent's squash
+        git(self.repo, "checkout", "-q", "-b", "feat/PROJ-2-y", self.head)
+        Path(self.repo, "k.txt").write_text("k\n", encoding="utf-8")
+        git(self.repo, "add", "k.txt")
+        git(self.repo, "commit", "-qm", "child")
+        child = self.rev("HEAD")
+        git(self.repo, "checkout", "-q", "main")
+        merge = self.squash("feat/PROJ-2-y")
+        git(self.repo, "update-ref", "refs/remotes/origin/feat/PROJ-2-y", child)
+        self.assertEqual(self.verdict(merged_pr(child, merge), "k.txt", "feat/PROJ-2-y")[0], reconcile.HOLDING)
+        legacy = {"id": "T", "fields": {"check": rc.legacy_tree_check(self.BRANCH, "feat/PROJ-2-y", "origin", "k.txt")}}
+        git(self.repo, "update-ref", f"refs/remotes/origin/{self.BRANCH}", self.head)
+        self.assertEqual(reconcile.evaluate(legacy, repo=self.repo)[0], reconcile.BROKEN,
+                         "the pre-1.30.0 spelling compared the child to its stack base")
+
+    def test_an_unmerged_pr_is_broken_and_no_view_is_could_not_run(self):
+        self.publish()
+        self.assertEqual(self.verdict({"state": "OPEN", "head": "", "merge": ""})[0], reconcile.BROKEN)
+        self.assertEqual(self.verdict(None)[0], reconcile.COULD_NOT_RUN)
+
+
+class TestPostMergePrView(unittest.TestCase):
+    """1.30.0 — `--pr FILE`: the PR host's JSON of the merged PR, read at post-merge only."""
+
+    def test_read_pr_takes_the_gh_shape(self):
+        pr = reconcile.read_pr(json.dumps({"state": "MERGED", "headRefOid": "a" * 40,
+                                           "mergeCommit": {"oid": "b" * 40}}))
+        self.assertEqual(pr, {"state": "MERGED", "head": "a" * 40, "merge": "b" * 40})
+        self.assertEqual(reconcile.read_pr('{"state": "OPEN", "mergeCommit": null}')["state"], "OPEN")
+
+    def test_read_pr_refuses_a_merged_view_without_both_commits(self):
+        for bad in ('{"state": "MERGED", "headRefOid": "abc1234"}', "[]", "not json",
+                    '{"state": "MERGED", "headRefOid": "main", "mergeCommit": {"oid": "abc1234"}}'):
+            with self.assertRaises(ValueError, msg=bad):
+                reconcile.read_pr(bad)
+
+    def test_pr_is_refused_outside_post_merge(self):
+        with self.assertRaises(ValueError):
+            reconcile.reconcile(contract(pr_check="true"), "close", pr=merged_pr("a" * 7, "b" * 7))
+        tmp = tempfile.mkdtemp()
+        try:
+            c, p = os.path.join(tmp, "c.txt"), os.path.join(tmp, "pr.json")
+            Path(c).write_text(contract(pr_check="true"), encoding="utf-8")
+            Path(p).write_text('{"state": "OPEN"}', encoding="utf-8")
+            out = subprocess.run([sys.executable, str(SCRIPTS / "reconcile.py"), "run", c, "--phase",
+                                  "close", "--pr", p], capture_output=True, encoding="utf-8")
+            self.assertEqual(out.returncode, 1)
+            self.assertIn("post-merge only", out.stdout)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_a_contract_in_the_pre_1_30_spelling_still_validates_and_runs_as_written(self):
+        legacy = rc.legacy_tree_check("main", "feat/PROJ-1-x", "origin", "a.txt")
+        text = contract(tree_check=legacy, pr_check="true")
+        rc.validate(text, "close")
+        lines, _ = reconcile.reconcile(text, "post-merge", repo=tempfile.gettempdir(), pr=None)
+        self.assertNotIn("COULD-NOT-RUN — no --pr", "\n".join(lines))
+
+    def test_the_new_spelling_without_its_merge_predicate_is_refused(self):
+        weak = 'test -n "${MANGO_MERGED_HEAD}" && git diff --quiet "${MANGO_MERGED_HEAD}" origin/feat/PROJ-1-x -- a.txt'
+        with self.assertRaises(rc.ContractError) as ctx:
+            rc.validate(contract(tree_check=weak), "close")
+        self.assertTrue(any("TREE-COMPARISON" in r and "GENERATED" in r for r in ctx.exception.reasons))
 
 
 # --------------------------------------------------------------------------- T7 merge strategy

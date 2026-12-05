@@ -591,6 +591,23 @@ hidden.
 - The collector PR was added to `MERGE ORDER` by hand because `order` had no way to name it, and
   `FLEET ROW` carried `minutes=~N` because nothing measured it.
 
+## autorun — why the post-merge tree comparison reads the PR's own head and merge (v1.30.0)
+
+- The 1.21.0 check compared the default branch to the branch over the change list. That holds right
+  after a squash, but only until another PR touches the same files, and a fleet merges several PRs
+  before anyone runs post-merge. One ticket in the fourth fleet read BROKEN because later PRs appended
+  rows to the same bookkeeping files. A stacked ticket compared itself to its stack base, which is
+  meaningless once merged.
+- The statement is about the branch: nothing landed on it beyond what the PR carried. The PR host
+  knows both the head that was merged and the commit the merge made. Comparing that head to the remote
+  branch states this exactly, whatever the merge strategy.
+- A re-merge alone (merge the remote branch into the merge commit; nothing should change) was
+  considered and rejected. After a squash, a commit that reverts part of the PR merges as "no change",
+  so the re-merge holds on exactly the incident the condition exists for. The re-merge is kept only for
+  the merge commit against the merged head, where it proves the merge carried the PR.
+- `gh` is not written into the contract: `pr_host` is the project's. The PR host's view arrives as a
+  file, the same way `--prs` reaches the fleet scheduler.
+
 ## orchestrate — why a squashed base gets a prepared merge, and a pre-history dependency is asked (v1.29.0)
 
 - Three fleets in a row ended with a stacked child PR that conflicted once its parent was squash-merged:
