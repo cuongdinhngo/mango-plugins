@@ -591,6 +591,19 @@ hidden.
 - The collector PR was added to `MERGE ORDER` by hand because `order` had no way to name it, and
   `FLEET ROW` carried `minutes=~N` because nothing measured it.
 
+## orchestrate — why a squashed base gets a prepared merge, and a pre-history dependency is asked (v1.29.0)
+
+- Three fleets in a row ended with a stacked child PR that conflicted once its parent was squash-merged:
+  the squash commit carried the parent's change, the child still carried the parent's own commits, and
+  any child edit to the parent's lines conflicted. Each time the human rebuilt the child's merge by hand.
+  Replaying only the child's own commits on the default branch is mechanical; deciding it is right is
+  not, so the script proves the patch is unchanged and the human still says yes to the push.
+- A fleet refused a ticket whose dependency had landed as a plain commit before the repo used pull
+  requests: the scheduler read only PRs. A commit subject naming the key is weak evidence — a number can
+  match by accident — so it is a candidate the human confirms, never an automatic pass.
+- The scheduler's validator holds it read-only. Writing the prepared commit there would have needed a
+  helper the check's regex could not see, so the writer is a separate script with its own allowlist.
+
 ## orchestrate — why a park sat unasked (v1.28.0)
 
 - The fourth fleet's want-decision parked at the plan stage and waited 38 minutes: the skill said never

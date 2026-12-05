@@ -31,7 +31,9 @@ are the verdict** — quote its lines, never restate them, never act on a ticket
 - Every ticket needs a local ticket file with a `depends_on` frontmatter key (`[]` is fine). A dependency
   outside the fleet passes only on repo evidence — a merged PR, or the ticket's own parent epic — and the
   script prints an `EXTERNAL:` line for it. The script refuses (exit 2) a missing key, an unsettled
-  dependency or a cycle: print its line and stop.
+  dependency or a cycle: print its line and stop. A refusal naming **candidate commit(s)** → ask the human
+  which commit, if any, lands that dependency, never assumed; only on their answer pass
+  `--accept-external <DEP>=<sha>` to every later script call.
 - One ticket → use `autorun`. Tickets joined by a dependency or a shared file form one lane and build as
   one stack, each on the one before, with no merge in between; only separate lanes build side by side.
   When `waves` prints `LANES: 1 lane(s)`, say so in the handover question: the fleet gains no speed.
@@ -83,7 +85,7 @@ Run it at start, whenever a runner returns, and on `resume`:
 
 ```
 T=$(mktemp -d)
-gh pr list --state all --limit 300 --json number,state,headRefName,baseRefName > $T/prs.json
+gh pr list --state all --limit 300 --json number,state,headRefName,baseRefName,headRefOid > $T/prs.json
 python3 <mango>/scripts/mango_sched.py plan --repo <repo> --tickets <KEY…> --prs $T/prs.json \
     --running <KEY=plan|build for each runner dispatched in this session and not yet returned>
 rm -r "$T"
@@ -154,25 +156,17 @@ questions, recorded `by human (inbox answer — accepted the recommendation)`.
   (`<wt>/<KEY>/…`), never the main checkout's: the Clarifications row resolved
   `by human (inbox answer)`, a Decision-log row, and **Blocked on:** cleared. One ticket's answer never closes another's.
 - `permission` → the human grants it (an allow rule) or the ticket stays parked. `conflict`,
-  `env-fault`, `gate-red`, `privacy` → cleared only on the human's word that it is fixed.
+  `env-fault`, `gate-red`, `privacy` → cleared only on the human's word that it is fixed. A `conflict`
+  whose open item is a prepared merge → on the human's yes, push it as `resume.md` step 2 says, then clear.
 - **Silence never approves**: an unanswered item stays parked. **Nor does a grant given before the park**
   — the handover or any earlier "decide as needed": only the human's reply to the question asked here
   resolves it, recorded `by human (inbox answer)`. Then tick.
 
 ## `resume`
 
-1. `git -C <repo> fetch`, then the tick's PR snapshot.
-2. `python3 <mango>/scripts/mango_sched.py recheck --repo <repo> --tickets <KEY…> --prs <list> --default <default>`.
-   For every line but `current`: `git -C <repo> worktree add --detach $T <branch>`, then
-   `git -C $T merge --no-commit --no-ff origin/<default>`.
-   - A conflict → `PARK: conflict` in that ticket's doc.
-   - Clean → run `config.test_command` in `$T` (and `proof.py` when the doc declares `PROTOCOL: v0.2`);
-     red → `PARK: gate-red`.
-   - `substantive` and green → list it as `re-review before merge: <KEY>`.
-   Always `git worktree remove --force $T`. **Nothing is pushed**: the PR branch is not changed.
-3. Each `DONE … cleanup worktree`, and `<wt>/bookkeeping-*` once its PR is merged:
-   `git -C <worktree> status --porcelain` empty → `git worktree remove <worktree>`; otherwise keep it. Print `CLEANUP: <n> removed | <m> kept`.
-4. Tick: tickets waiting on a merged dependency are admitted now.
+**READ `<mango>/skills/orchestrate/resume.md` NOW** and follow it — the prepared merge after a squashed
+base, the recheck, the cleanup. A mandatory read; never resume from memory. **Nothing is pushed** but the
+prepared merge the human said yes to.
 
 ## Non-negotiables
 

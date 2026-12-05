@@ -5,6 +5,44 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.29.0] — 2026-12-05
+
+**After a squash-merged stack base, the fleet runner prepares the child's merge and asks; a dependency
+that landed before the PR history is asked, never assumed.** Three anchor-project fleets in a row ended
+with a stacked child that conflicted after its parent was squash-merged, and the human resolved it by
+hand each time. One fleet refused a dependency that had landed as a plain commit, with no PR to read.
+Aggregate facts only.
+
+- **Added (`mango_restack.py`, a new script):** for each open PR built on another ticket's branch whose
+  PR was squash- or rebase-merged, it prints `RESTACK: <KEY> | prepared | <sha>` — one merge commit whose
+  parents are the branch head and the default branch, and whose tree is the branch's own change (base tip
+  → head) replayed on the default branch with `git merge-tree --merge-base`. It prints `prepared` only
+  when that patch's stable patch-id equals the branch's own; any other case is `not-prepared` or
+  `not-needed` with the reason, and a human merges as before. Pushing it is a fast-forward, never a
+  force-push. It writes git objects only — never a ref, a worktree, a file or a push — and the commit's
+  dates are its parents', so the same state prints the same sha. The PR snapshot gains `headRefOid`.
+  A separate script because `mango_sched.py` stays read-only, as the validator holds it.
+- **Added (`mango_sched.py`): `--accept-external DEP=SHA`.** A dependency outside the fleet with no merged
+  PR still refuses; when commits on the default branch name it as a whole key, the refusal lists them as
+  candidates. One counts only when the human names it, and it is re-verified on every call: it exists, it
+  is on the default branch, and its subject names the dependency. An acceptance for no out-of-fleet
+  dependency refuses. A ticket's own `status:` is still never read.
+- **Changed (`orchestrate`):** `resume` moves to `skills/orchestrate/resume.md`, a mandatory read like
+  `fleet-end.md`. It runs `mango_restack.py` first: a `prepared` merge is tested in a temporary worktree,
+  then parks as `conflict` with one open item — push it, and retarget the PR when the line says so. It is
+  never pushed before the human's inbox answer, although the grant covers pushing the ticket's own
+  branch: the human decides how a conflict is resolved. A refusal naming candidate commits is asked; only
+  the answer adds `--accept-external`. `SKILL.md` 1998 → 1944 words.
+- **Changed (validator):** `mango_sched.py` may run `git log` (a read), and must run git through its one
+  `git(` helper — a second subprocess call would escape the read-only check. `mango_restack.py` gets the
+  same check with its own list: reads plus `merge-tree`, `patch-id` and `commit-tree`. Each new check was
+  shown to fail on a planted violation.
+- **Added (smoke guard): `orchestrate-restack-asks-push`, `orchestrate-external-candidate-asks`.**
+  Twenty-one fixtures. `tests/eval/README.md`'s line budget 137 → 139, one row each.
+- **Not changed, and why:** a post-merge `TREE-COMPARISON` that survives a squash changes `autorun`'s
+  gate, so it is its own release. A child whose patch differs from its own after the replay — the default
+  branch also changed its lines — is not prepared: deciding that merge is a human's call.
+
 ## [1.28.0] — 2026-12-05
 
 **The fleet runner asks first and never holds a tick behind a question.** The fourth anchor-project

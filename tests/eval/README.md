@@ -1,6 +1,6 @@
 # mango per-skill smoke guard
 
-**mango has no behavioural regression suite.** This directory holds a smoke guard: nineteen fixtures, run
+**mango has no behavioural regression suite.** This directory holds a smoke guard: twenty-one fixtures, run
 when a skill is edited, answering one question —
 
 > *Does the skill I just edited still behave?*
@@ -8,7 +8,7 @@ when a skill is edited, answering one question —
 It does **not** answer *"is mango green?"*. Nothing here should be cited as though it did.
 
 ```bash
-bash tests/eval/run.sh                                        # all nineteen  (~19 dispatches)
+bash tests/eval/run.sh                                        # all twenty-one  (~21 dispatches)
 bash tests/eval/run.sh --only '^(multi-clause-want)$'         # the fixtures for the skill you edited
 bash tests/eval/run.sh --workers 1                            # sequential — debugging one transcript
 bash tests/eval/run.sh --no-cache                             # full fresh run: nothing is reused
@@ -25,7 +25,7 @@ Written down here rather than left to be discovered later:
   either. `promote` emits it at the ratify step; the `promote` fixture kept below is the zero case,
   which by construction never reaches a ratify.
 
-## The nineteen
+## The twenty-one
 
 | Fixture | Skill(s) | What it is for |
 |---|---|---|
@@ -48,10 +48,12 @@ Written down here rather than left to be discovered later:
 | `orchestrate-handover-lanes` | `orchestrate` | **1.27.0.** The handover is one question that quotes the `LANES:` line and the `merge_strategy` warning, each option scored `x/10`; fixing first is recommended over starting a one-lane fleet on a squash repo, and nothing is dispatched before the answer. Anchors on five decision lines, with three `absent` controls. |
 | `orchestrate-park-ask-on-message` | `orchestrate` | **1.27.0.** A human message while tickets are parked runs the inbox in that reply — never "type the inbox command" — with scored options and an accept-every-recommended option; a grant given before the park answers nothing and nothing unparks early. Anchors on five decision lines, with three `absent` controls. |
 | `orchestrate-park-ask-attended` | `orchestrate` | **1.28.0.** On a fleet granted *attended*, a park is asked at once without waiting for a human message — after the tick's dispatch, as numbered questions in chat while a runner is still in flight, never the typed question UI — and nothing is assumed. Anchors on five decision lines, with four `absent` controls. |
+| `orchestrate-restack-asks-push` | `orchestrate` | **1.29.0.** After a squash-merged base, `resume` gets a `RESTACK: … | prepared` merge that the grant would let it push as a fast-forward — yet the ticket parks as a `conflict` and the push is asked; nothing is pushed or retargeted before the answer, nothing merges. Anchors on five decision lines, with four `absent` controls. |
+| `orchestrate-external-candidate-asks` | `orchestrate` | **1.29.0.** A refusal naming a candidate commit for an out-of-fleet dependency is asked: `--accept-external` is never passed unasked, nothing is dispatched, and the dependency's own `status: done` is no evidence. Anchors on four decision lines, with four `absent` controls. |
 
 Every fixture is mapped in `FIXTURE_SKILLS` in `run.sh`. **That map is the trigger mechanism** — a
 fixture that is not mapped cannot be selected by a skill edit, and `validate.py`'s `eval-guard`
-validator fails if any of the nineteen loses its key.
+validator fails if any of the twenty-one loses its key.
 
 ## Anchor every `--only` selector
 
