@@ -590,3 +590,17 @@ hidden.
   ended and outlived its runner.
 - The collector PR was added to `MERGE ORDER` by hand because `order` had no way to name it, and
   `FLEET ROW` carried `minutes=~N` because nothing measured it.
+
+## orchestrate — why a park sat unasked (v1.28.0)
+
+- The fourth fleet's want-decision parked at the plan stage and waited 38 minutes: the skill said never
+  to ask before a human message, written for an unattended night. The human was watching, saw nothing
+  asked, and wrote "why didn't you just ask? waiting turns it into a blocker".
+- After that, the orchestrator asked a solo run's two questions through the typed question UI while a
+  fleet runner was building. The runner returned during the question; the next `STACK` dispatch waited
+  12.5 minutes, until the answer.
+- The handover question quoted `merge_strategy | WARN` and still put "start now" first at 8/10. The
+  human started, and at the morning merge pressed the default squash button on the stack's parent: the
+  third fleet in a row with that conflict. `MERGE HOW` was in a PR comment and in the session, not in the
+  PR body, and nothing read the repo's own merge settings.
+- `FLEET ROW` printed `parks=none` for a fleet whose one park had been answered mid-fleet.

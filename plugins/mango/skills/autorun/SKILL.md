@@ -309,7 +309,9 @@ scaling down is an event, not a silence.
 Run `finalise` as usual — the stale-review guard, the PR body, the cost-ledger completeness gate, the
 durable lesson and the learning loop all run unchanged. Its per-action approval is satisfied **only**
 for the two actions the handover authorisation named (push the branch, open the PR) and for nothing
-else; every other enumerated action is deferred to the morning and listed in `DISCLOSURE`.
+else; every other enumerated action is deferred to the morning and listed in `DISCLOSURE`. When
+`--base` is not the default branch, the PR body's first line is `Stacked on <base> — merge with a merge
+commit, never squash, and only after <base>'s PR.`
 
 Then, **after the last push**:
 
@@ -356,7 +358,7 @@ Seed it from the contract, then append:
 python3 <mango>/scripts/run_contract.py disclosure-seed <contract>
 ```
 
-**Write it at the top of the PR body and under the working doc's `## Phase 5` heading — never as a
+**Write it at the top of the PR body (below a `Stacked on` line) and under the working doc's `## Phase 5` heading — never as a
 separate file.** The seed carries line one — **the reviewer's state and the challenger's state, recorded separately** —
 every unchecked agent claim from the contract, the budget line, and the **post-merge** line naming the
 command that verifies `TREE-COMPARISON` after the merge. Append to it everything mango already produces as raw material: coverage-gap

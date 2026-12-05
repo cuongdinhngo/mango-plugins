@@ -13,16 +13,22 @@ happen next. The skill performs every action. The same repo state gives byte-ide
                                                    PR #N last), `MERGE HOW:`, a `STACK BASE:` line for each PR
                                                    another PR is based on, and `WAITING ON YOU:` for each ticket
                                                    held behind an open PR
-  waves    --tickets K… [--prs FILE] [--k-build N] [--default B]
+  waves    --tickets K… [--prs FILE] [--k-build N] [--default B] [--merge-settings FILE]
                                                    a preview: `PREFLIGHT:` lines, waves if every admitted
-                                                   ticket finished in turn, and `LANE:` lines
+                                                   ticket finished in turn, `LANE:` lines, and the one
+                                                   `HANDOVER: recommend …` line the handover question follows.
+                                                   FILE is the repo's merge settings as JSON
+                                                   (`allow_squash_merge`, `allow_rebase_merge`,
+                                                   `allow_merge_commit`), fetched by the caller
   recheck  --tickets K… [--prs FILE] [--default B] for each open PR, the files `main` changed that it also touches
   collect  --tickets K… [--prs FILE]               the deferred bookkeeping blocks of merged tickets, in merge
                                                    order; a block already in the checkout's file is skipped; a
                                                    block or target file holding binary content is refused (exit 2)
   row      --tickets K… [--prs FILE] --started T [--now T] [--runners N] [--failed N]
                                                    the fleet's `FLEET ROW:` line, counts only; minutes measured
-                                                   from T (ISO-8601 or epoch seconds), never estimated
+                                                   from T (ISO-8601 or epoch seconds), never estimated;
+                                                   `inbox_answers` counts the Clarifications rows resolved by
+                                                   an inbox answer, so a park answered mid-fleet still shows
   changelist --doc FILE                            `CHANGE LIST: readable | …` or `CHANGE LIST: UNREADABLE | …`
                                                    (exit 2) — what the scheduler reads from one working doc
 
@@ -69,6 +75,7 @@ PARK_REASONS = ("want-decision", "permission", "conflict", "env-fault", "budget"
 PARK_RE = re.compile(r"PARK:\s*(" + "|".join(PARK_REASONS) + r")\s*\|\s*(\d+)\s+open item(?:\(s\)|s)?\s*\|"
                      r"\s*at\s+(\S+)")
 DEFERRED_RE = re.compile(r"^```deferred[ \t]+(\S+)[ \t]*\n(.*?)^```[ \t]*$", re.M | re.S)
+INBOX_ANSWER_RE = re.compile(r"by human \(inbox answer")
 BINARY_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 DEFAULTS = {"k_build": 2, "k_plan": 3, "mergeable_globs": [], "deferred_files": [], "serial_classes": {},
             "worktree_dir": ".worktrees", "max_stack_depth": 3}
@@ -815,7 +822,7 @@ def waiting_lines(S):
             for w, ks in sorted(by.items())]
 
 
-def cmd_waves(S, repo, default="main"):
+def cmd_waves(S, repo, default="main", settings=None):
     """Preview only: each admitted ticket is assumed to finish within its wave. Files come from the
     Gate-2 change list when present, else the `touches` frontmatter, else they are unknown — and an
     unknown set is shown, never counted as disjoint in a real admission."""
@@ -846,15 +853,38 @@ def cmd_waves(S, repo, default="main"):
         done |= set(wave)
         waves.append(wave)
     unknown = [k for k in S["order"] if files[k] is None]
-    for line in preflight_lines(S, repo, default) + external_lines(S):
+    lanes, longest = lane_lines(S, deps, files, waves)
+    pre = preflight_lines(S, repo, default, settings)
+    for line in pre + external_lines(S):
         print(line)
     for i, w in enumerate(waves, 1):
         print(f"WAVE {i}: {' + '.join(w)}")
-    for line in lane_lines(S, deps, files, waves):
+    for line in lanes:
         print(line)
     print(f"WAVES: {len(T)} tickets | {len(waves)} waves | K {orch['k_build']} | "
           f"{len(unknown)} with unknown files" + (f" ({', '.join(unknown)} — estimate only)" if unknown else ""))
+    print(handover_line(pre, lanes, longest > 1))
     return 0
+
+
+MERGE_PREFLIGHTS = ("merge_strategy", "merge_settings")
+
+
+def handover_line(pre, lanes, stacks):
+    """`HANDOVER: recommend …` — the option the handover question puts first, decided here rather than by
+    the reader: a `STOP`, a `WARN`, or a `LANES ESTIMATE` recommends fixing first. A merge-method warning
+    counts only when a lane will stack — a squash merge breaks nothing an unstacked PR rests on."""
+    reasons = []
+    for line in pre:
+        name, verdict = [x.strip() for x in line[len("PREFLIGHT:"):].split("|")[:2]]
+        if verdict == "ok" or (name in MERGE_PREFLIGHTS and not stacks):
+            continue
+        reasons.append(f"{name} {verdict}")
+    if any(line.startswith("LANES ESTIMATE:") for line in lanes):
+        reasons.append("LANES ESTIMATE")
+    if reasons:
+        return f"HANDOVER: recommend fix-first | {', '.join(reasons)}"
+    return "HANDOVER: recommend start | no preflight warning" + (" on a stacking fleet" if stacks else "")
 
 
 def lane_lines(S, deps, files, waves):
@@ -911,10 +941,31 @@ def lane_lines(S, deps, files, waves):
     if unknown and len(T) > 1:
         out.append(f"LANES ESTIMATE: {', '.join(unknown)} | files unknown, so joined to every lane — an estimate, "
                    "not the fleet's shape; add `touches:` to their frontmatter (or clear Gate 2) and run `waves` again")
-    return out
+    return out, longest
 
 
-def preflight_lines(S, repo, default="main"):
+def merge_settings_line(settings):
+    """The repo's own merge settings, when the caller fetched them: the button a human will press, not the
+    history that only predicts it. Returns (line, merge_commits_only)."""
+    if settings is None:
+        return None, False
+    vals = {k: settings.get(k) if isinstance(settings, dict) else None
+            for k in ("allow_squash_merge", "allow_rebase_merge", "allow_merge_commit")}
+    if not all(isinstance(v, bool) for v in vals.values()):
+        return ("PREFLIGHT: merge_settings | WARN | not readable — expected allow_squash_merge, allow_rebase_merge "
+                "and allow_merge_commit as true/false"), False
+    if not vals["allow_merge_commit"]:
+        return ("PREFLIGHT: merge_settings | WARN | merge commits are turned off — a stacked PR can only be "
+                "squashed or rebased, which makes every PR above it conflict; turn merge commits on"), False
+    allowed = [n for n, k in (("squash", "allow_squash_merge"), ("rebase", "allow_rebase_merge")) if vals[k]]
+    if not allowed:
+        return "PREFLIGHT: merge_settings | ok | merge commits only", True
+    return (f"PREFLIGHT: merge_settings | WARN | {' and '.join(allowed)} merge allowed — the merge button can "
+            f"squash a stacked PR; turn {' and '.join(allowed)} merging off while this fleet's stacks are open, "
+            "or merge each stacked PR with a merge commit"), False
+
+
+def preflight_lines(S, repo, default="main", settings=None):
     """What would stop or slow an unattended fleet, read before the human leaves. Reads only."""
     orch, out = S["orch"], []
     repo = os.path.abspath(repo)
@@ -935,11 +986,17 @@ def preflight_lines(S, repo, default="main"):
                "runner installs them itself or its first gate run fails on the environment")
     code, _ = git(repo, "rev-parse", "--verify", "--quiet", f"origin/{default}")
     verdict, _ = merge_strategy(repo, f"origin/{default}" if code == 0 else default)
+    settings_line, merge_only = merge_settings_line(settings)
     if verdict.startswith("merge-commits"):
         out.append(f"PREFLIGHT: merge_strategy | ok | {verdict}")
+    elif merge_only:
+        out.append(f"PREFLIGHT: merge_strategy | ok | {verdict} — history only: the repo now allows merge "
+                   "commits only, so no stacked PR can be squashed")
     else:
         out.append(f"PREFLIGHT: merge_strategy | WARN | {verdict} — a stacked PR merged by squash or rebase makes "
                    "every PR above it conflict; merge the fleet's stacked PRs with a merge commit")
+    if settings_line:
+        out.append(settings_line)
     return out
 
 
@@ -1049,7 +1106,7 @@ def cmd_row(S, repo, o):
             reason = T[k]["park"]["reason"]
             parks[reason] = parks.get(reason, 0) + 1
     cfg = load_config(repo)
-    blocks = 0
+    blocks = answers = 0
     for k in S["order"]:
         root = os.path.join(repo, S["orch"]["worktree_dir"], k) if T[k]["worktree"] else repo
         doc = read_text(os.path.join(root, cfg["work_dir"], f"{k}.work.md"))
@@ -1057,11 +1114,13 @@ def cmd_row(S, repo, o):
             tf = ticket_file(root, cfg["tickets_dir"], k)
             doc = working_doc(read_text(tf) if tf else "")
         blocks += len(DEFERRED_RE.findall(doc_section(doc, "Phase 5")))
+        answers += sum(1 for ln in doc_section(doc, "Clarifications").splitlines() if INBOX_ANSWER_RE.search(ln))
     pr = sum(1 for k in T if T[k]["pr"] and T[k]["pr"]["state"] in ("OPEN", "MERGED"))
     print(f"FLEET ROW: tickets={len(T)} pr={pr} parked={sum(parks.values())} failed={o['failed']} "
           f"minutes={int((now - start) // 60)} runners={o['runners'] if o['runners'] is not None else 'unmeasured'} "
           f"runner_tokens=unmeasured "
-          f"parks={','.join(f'{r}:{n}' for r, n in sorted(parks.items())) or 'none'} deferred_blocks={blocks}")
+          f"parks={','.join(f'{r}:{n}' for r, n in sorted(parks.items())) or 'none'} deferred_blocks={blocks} "
+          f"inbox_answers={answers}")
     return 0
 
 
@@ -1090,7 +1149,7 @@ def parse(argv):
     cmd, rest = argv[0], list(argv[1:])
     opts = {"repo": ".", "tickets": [], "prs": None, "running": {}, "k_build": None, "k_plan": None,
             "json": False, "default": "main", "key": None, "collector": None, "started": None, "now": None,
-            "runners": None, "failed": 0, "doc": None}
+            "runners": None, "failed": 0, "doc": None, "merge_settings": None}
     if cmd == "explain" and rest and not rest[0].startswith("--"):
         opts["key"] = rest.pop(0)
     i = 0
@@ -1113,8 +1172,8 @@ def parse(argv):
             continue
         if a == "--json":
             opts["json"] = True
-        elif a in ("--repo", "--prs", "--default", "--started", "--now", "--doc"):
-            opts[a[2:]] = rest[i + 1]
+        elif a in ("--repo", "--prs", "--default", "--started", "--now", "--doc", "--merge-settings"):
+            opts[a[2:].replace("-", "_")] = rest[i + 1]
             i += 1
         elif a in ("--k-build", "--k-plan", "--collector", "--runners", "--failed"):
             opts[a[2:].replace("-", "_")] = int(rest[i + 1])
@@ -1172,7 +1231,14 @@ def main(argv):
         if cmd == "order":
             return cmd_order(S, o["collector"])
         if cmd == "waves":
-            return cmd_waves(S, o["repo"], o["default"])
+            settings = None
+            if o["merge_settings"]:
+                try:
+                    with open(o["merge_settings"], encoding="utf-8") as fh:
+                        settings = json.load(fh)
+                except (OSError, ValueError):
+                    settings = {}
+            return cmd_waves(S, o["repo"], o["default"], settings)
         if cmd == "row":
             return cmd_row(S, os.path.abspath(o["repo"]), o)
         if cmd == "recheck":
