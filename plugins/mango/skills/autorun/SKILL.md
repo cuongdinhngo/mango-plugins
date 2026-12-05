@@ -114,13 +114,12 @@ re-type a generated check.
 
 1. **`PR-EXISTS`** — the PR exists and its state is readable. It carries a real command; `RECONCILE`
    runs it, and your word that the PR exists is not the condition.
-2. **`TREE-COMPARISON`** — a **tree** comparison, never a content grep, generated as
-   `git diff --quiet <remote>/<base-branch> <remote>/<branch> -- ${CHANGED_PATHS}`. It has meaning only
-   once the PR is merged: **`RECONCILE` at close counts it `pending-merge` and does not run it**; it runs
-   at `--phase post-merge`. A grep looks for content named at t0, and a
-   post-merge correction is unnamed then, so a grep returns `HOLDING` on precisely the incident this
-   catches. An **ancestry predicate** (`git merge-base --is-ancestor`) is a false-red under a squash
-   merge and is refused at contract time.
+2. **`TREE-COMPARISON`** — a **tree** comparison, generated: the merge commit carries the PR's merged
+   head, and that head equals `<remote>/<branch>` over `${CHANGED_PATHS}`. **`RECONCILE` at close
+   counts it `pending-merge` and does not run it**; it runs at `--phase post-merge --pr <file>`, the PR
+   host's view of the merged PR (`state`, `headRefOid`, `mergeCommit`) — without it, `could-not-run`.
+   A content grep or an **ancestry predicate** (`git merge-base --is-ancestor`) is refused at contract
+   time.
 3. **`LOCAL-HEAD-PUSHED`** — nothing is stranded on this machine: the local branch head equals the
    remote's. Resolve each ref with `git rev-parse --verify` **before** comparing — when both lookups
    fail, a bare `test "$(…)" = "$(…)"` compares empty to empty and reports `HOLDING`. Live for the whole
@@ -345,8 +344,9 @@ block as one comment on that PR; otherwise list it in `DISCLOSURE` as an action 
 
 **`pending-merge` is a fourth state**: at close `TREE-COMPARISON` is **not run** and is counted
 `pending-merge` — **never holding**, and never reported as verified. Transcribe it as printed, put the
-post-merge command the seed carries (`git fetch <remote>`, then
-`reconcile.py run <contract> --phase post-merge`) in the PR body and in `DISCLOSURE`, and **do not run
+post-merge command the seed carries (`git fetch <remote>`, the PR host's view of the merged PR saved
+to a file, then `reconcile.py run <contract> --phase post-merge --pr <file>`) in the PR body and in
+`DISCLOSURE`, and **do not run
 `--phase post-merge` yourself** — the merge is the human's, so is the check after it. When every
 condition holds, that check prints `DONE` and the command that removes the contract.
 

@@ -1,6 +1,6 @@
 # mango-plugins
 
-![version](https://img.shields.io/badge/version-1.29.0-blue)
+![version](https://img.shields.io/badge/version-1.30.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 [![validate](https://github.com/cuongdinhngo/mango-plugins/actions/workflows/validate.yml/badge.svg)](https://github.com/cuongdinhngo/mango-plugins/actions/workflows/validate.yml)
 
@@ -101,7 +101,7 @@ the work, and mango checks the result against the ticket. Recording their output
 ## Quality gates
 
 Every release passes `validate.py` and the dispatch-free script suites in CI on every push, a
-per-skill smoke guard of 21 fixtures whenever a skill changes, and an on-demand [golden e2e](./tests/e2e/) that drives one ticket end to end through `autorun`.
+per-skill smoke guard of 22 fixtures whenever a skill changes, and an on-demand [golden e2e](./tests/e2e/) that drives one ticket end to end through `autorun`.
 [Gate detail](./docs/MATURITY.md) · [Experimental features](./plugins/mango/principles/maturity.md) · [cost](./docs/COST.md).
 
 ## Update and pin
@@ -112,7 +112,7 @@ Every push to `main` ships; every version bump is tagged `v<version>` with a
 ```
 /plugin marketplace update mango-plugins                    # update to the latest
 /plugin install mango@mango-plugins
-/plugin marketplace add cuongdinhngo/mango-plugins#v1.29.0  # or pin a tag (current shown; any works)
+/plugin marketplace add cuongdinhngo/mango-plugins#v1.30.0  # or pin a tag (current shown; any works)
 ```
 
 ## Contributing and license

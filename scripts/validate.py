@@ -2277,6 +2277,37 @@ def validate_envelope_scripts():
     check(re.search(r'"--phase", "post-merge"', judge) is not None,
           "e2e (1.21.0): the judge must re-run RECONCILE at post-merge after its simulated squash")
 
+    # v1.30.0 — TREE-COMPARISON survives the merge strategy. N4: after squash merges a fleet's
+    # post-merge RECONCILE read BROKEN on correct runs (the default branch moved over the same files; a
+    # stacked ticket compared against its stack base) and every condition was re-derived by hand.
+    tree_src = re.search(r"def tree_check\(.*?\n(?=def )", rc, re.S)
+    tree_src = tree_src.group(0) if tree_src else ""
+    check(re.search(r"git merge-tree --write-tree", tree_src) is not None
+          and re.search(r'git diff --quiet "\{h\}" \{remote\}/\{branch\} -- \{paths\}', tree_src) is not None,
+          "envelope (1.30.0): TREE-COMPARISON must check both predicates — the merge commit carries the "
+          "merged head (a re-merge changes nothing), and the merged head equals the REMOTE's branch over "
+          "the change list (an added or a reverted change after the merge both differ)")
+    check(re.search(r"\{remote\}/\{base_branch\}", tree_src) is None,
+          "envelope (1.30.0): the generated TREE-COMPARISON must not compare the default branch or a stack "
+          "base — both read BROKEN on a correct run after a squash")
+    check(re.search(r'"TREE-COMPARISON": tree_check\(branch, remote\)', rc) is not None
+          and re.search(r"def legacy_tree_check\(", rc) is not None,
+          "envelope (1.30.0): write renders the 1.30.0 spelling; the pre-1.30.0 one is only accepted, "
+          "exactly, so a contract written before the upgrade can still be reconciled")
+    check(re.search(r"def read_pr\(", rec) is not None and re.search(r'"MERGED"', rec) is not None
+          and re.search(r"no --pr given", rec) is not None
+          and re.search(r"COULD_NOT_RUN, \(", rec) is not None,
+          "envelope (1.30.0): post-merge reads the PR host's view (--pr); without it TREE-COMPARISON is "
+          "could-not-run, never holding, and an unmerged PR is BROKEN")
+    check(re.search(r"--pr is read at --phase post-merge only", rec) is not None,
+          "envelope (1.30.0): --pr is refused outside post-merge")
+    check(re.search(r"--pr <pr\.json>", rc) is not None,
+          "envelope (1.30.0): the DISCLOSURE seed's post-merge command must pass --pr")
+    check(re.search(r"--phase post-merge --pr <file>", autorun) is not None,
+          "autorun (1.30.0): the post-merge command the skill carries must pass the PR host's view")
+    check(re.search(r'"--pr", str\(pr_view\)', judge) is not None,
+          "e2e (1.30.0): the judge must hand reconcile the PR host's view of its simulated merge")
+
 
 def validate_exclusion_expiry():
     """v1.12.0 (A) — a coverage-gap exclusion is debt with a deadline, never a permanent waiver.
@@ -2553,7 +2584,7 @@ def validate_counted_line_checker():
 # --- v1.16.0: the per-skill smoke guard ----------------------------------------------------------
 def validate_eval_guard():
     """v1.16.0 — the behavioural eval suite is retired. What replaces it is a per-skill smoke
-    guard (six fixtures at v1.16.0, seven since v1.17.0, eight since v1.19.0, thirteen since Track S, fourteen since S4, fifteen since Track O, sixteen since 1.26.0, eighteen since 1.27.0, nineteen since 1.28.0, twenty-one since 1.29.0), and this is the check that keeps it real: each exists, run.sh dispatches
+    guard (six fixtures at v1.16.0, seven since v1.17.0, eight since v1.19.0, thirteen since Track S, fourteen since S4, fifteen since Track O, sixteen since 1.26.0, eighteen since 1.27.0, nineteen since 1.28.0, twenty-one since 1.29.0, twenty-two since 1.30.0), and this is the check that keeps it real: each exists, run.sh dispatches
     it, and FIXTURE_SKILLS keys it to the skill it exercises — without that key the per-skill trigger
     cannot select it, which is the whole mechanism. A fixture that exists but is never dispatched is
     not coverage; a fixture that is dispatched but not mapped cannot be triggered by a skill edit.
@@ -2619,6 +2650,9 @@ def validate_eval_guard():
         "orchestrate-external-candidate-asks": ("orchestrate",
             "1.29.0 — a candidate commit for an out-of-fleet dependency is asked; never accepted unasked, "
             "never settled by a status field"),
+        "autorun-post-merge-handoff": ("autorun",
+            "1.30.0 — at close TREE-COMPARISON is reported pending-merge and the post-merge command carries "
+            "the PR host's view; never run, nothing merged"),
     }
     fixtures = ROOT / "tests" / "eval" / "fixtures"
     runsh = ROOT / "tests" / "eval" / "run.sh"

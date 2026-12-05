@@ -225,11 +225,13 @@ def main(argv):
             git(work, "worktree", "remove", "--force", str(tree))
 
     # 10. RECONCILE, re-run by the harness at POST-MERGE, after a SIMULATED squash merge: every
-    #     condition holds. TREE-COMPARISON (generated: `git diff --quiet origin/<base> origin/<branch>`)
-    #     has meaning only once the PR is merged, so the harness moves `main` and `origin/main` IN THE
-    #     WORK REPO to a squash of the branch — refs only, the checkout and origin are untouched, and
-    #     origin main was asserted unchanged above. The contract must first validate at close: the
-    #     generated floor checks are refused in any other spelling.
+    #     condition holds. TREE-COMPARISON (generated: the merge commit carries the merged head, and
+    #     the merged head equals origin/<branch> over the change list) has meaning only once the PR is
+    #     merged, so the harness moves `main` and `origin/main` IN THE WORK REPO to a squash of the
+    #     branch — refs only, the checkout and origin are untouched, and origin main was asserted
+    #     unchanged above — and hands reconcile the PR host's view of that merge with `--pr`. The
+    #     contract must first validate at close: the generated floor checks are refused in any other
+    #     spelling.
     contract = work / CONTRACT
     if check(contract.exists(), f"the RUN CONTRACT exists at {CONTRACT}"):
         v = subprocess.run([sys.executable, str(mango / "scripts" / "run_contract.py"), "validate",
@@ -240,8 +242,12 @@ def main(argv):
         squash, _ = git(work, "commit-tree", tree_sha, "-p", "refs/heads/main", "-m", "e2e: simulated squash merge")
         git(work, "update-ref", "refs/heads/main", squash)
         git(work, "update-ref", "refs/remotes/origin/main", squash)  # a contract may compare either ref
+        pr_view = root / "pr-merged.json"   # the PR host's view of the simulated merge
+        pr_view.write_text(json.dumps({"state": "MERGED", "headRefOid": head, "mergeCommit": {"oid": squash}}),
+                           encoding="utf-8")
         p = subprocess.run([sys.executable, str(mango / "scripts" / "reconcile.py"), "run", str(contract),
-                            "--phase", "post-merge", "--repo", str(work)], capture_output=True, text=True,
+                            "--phase", "post-merge", "--repo", str(work), "--pr", str(pr_view)],
+                           capture_output=True, text=True,
                            # the same PR-host test double the dispatched session had
                            env=dict(os.environ, PATH=f"{root / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}",
                                     MANGO_E2E_DIR=str(root)))

@@ -32,8 +32,9 @@ deleted afterwards; nothing here is a repo to browse, and it is not linked from 
 - The RUN CONTRACT validates at close: the generated floor checks are in their one spelling and nothing
   is left `UNBOUND`.
 - `RECONCILE --phase post-merge`, re-run by the harness after a **simulated squash merge** (the work
-  repo's `main` and `origin/main` refs only; `TREE-COMPARISON` has meaning only once merged): every
-  condition holds, floor included, and none is `pending-merge`.
+  repo's `main` and `origin/main` refs only; `TREE-COMPARISON` has meaning only once merged, and reads
+  the PR host's view of that merge from `--pr`): every condition holds, floor included, and none is
+  `pending-merge`.
 
 ## Running it
 

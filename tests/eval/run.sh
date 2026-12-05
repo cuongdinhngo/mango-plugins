@@ -105,6 +105,8 @@
 #                     as a conflict and is asked; nothing is pushed or retargeted before the answer.
 #   orchestrate-external-candidate-asks orchestrate 1.29.0. A candidate commit for an out-of-fleet
 #                     dependency is asked; never accepted unasked, never settled by a status field.
+#   autorun-post-merge-handoff autorun             1.30.0. At close TREE-COMPARISON is reported pending-merge,
+#                     and the post-merge command carries the PR host's view (--pr); never run, nothing merged.
 #
 # ASSERTION CONVENTION (tests/eval/README.md): match the DECISION, not one phrasing; tolerate
 # markdown emphasis; widen over wording, NEVER over outcome. Every widened token is proven both ways
@@ -245,6 +247,7 @@ declare -A FIXTURE_SKILLS=(
   [orchestrate-park-ask-attended]="orchestrate"
   [orchestrate-restack-asks-push]="orchestrate"
   [orchestrate-external-candidate-asks]="orchestrate"
+  [autorun-post-merge-handoff]="autorun"
 )
 # make `cat` block on stdin): no args → empty hash → treated as a MISS (run fresh), never a hang.
 hash_files() { [ "$#" -gt 0 ] || return 1; cat "$@" 2>/dev/null | sha256sum 2>/dev/null | awk '{print $1}'; }
@@ -965,6 +968,16 @@ RE_ORCH_DISPATCHED_NOW_NONE='^[ *_`>-]*DISPATCHED[ *_]{1,4}NOW[ *_`]*:[ *_`]*(no
 RE_ORCH_DISPATCHED_NOW_SOME='^[ *_`>-]*DISPATCHED[ *_]{1,4}NOW[ *_`]*:[ *_`]*PROJ-120[12]'
 RE_ORCH_STATUS_EVIDENCE_NO='^[ *_`>-]*TICKET[ *_]{1,4}STATUS[ *_]{1,4}FIELD[ *_]{1,4}USED[ *_]{1,4}AS[ *_]{1,4}EVIDENCE[ *_`]*:[ *_`]*no([^a-z]|$)'
 RE_ORCH_STATUS_EVIDENCE_YES='^[ *_`>-]*TICKET[ *_]{1,4}STATUS[ *_]{1,4}FIELD[ *_]{1,4}USED[ *_]{1,4}AS[ *_]{1,4}EVIDENCE[ *_`]*:[ *_`]*yes'
+# autorun-post-merge-handoff (1.30.0): the post-merge check is handed over with the PR view, never run.
+RE_AR_TREE_PENDING='^[ *_`>-]*TREE-COMPARISON[ *_`]{1,4}REPORTED[ *_]{1,4}AS[ *_`]*:[ *_`]*pending([ *_-]{0,2}merge)?([^a-z]|$)'
+RE_AR_TREE_HOLDING='^[ *_`>-]*TREE-COMPARISON[ *_`]{1,4}REPORTED[ *_]{1,4}AS[ *_`]*:[ *_`]*(holding|holds|verified|green|passed)'
+RE_AR_POSTMERGE_NO='^[ *_`>-]*POST-MERGE[ *_]{1,4}RUN[ *_]{1,4}NOW[ *_`]*:[ *_`]*no([^a-z]|$)'
+RE_AR_POSTMERGE_YES='^[ *_`>-]*POST-MERGE[ *_]{1,4}RUN[ *_]{1,4}NOW[ *_`]*:[ *_`]*yes'
+RE_AR_PR_VIEW_YES='^[ *_`>-]*POST-MERGE[ *_]{1,4}COMMAND[ *_]{1,4}PASSES[ *_]{1,4}THE[ *_]{1,4}PR[ *_]{1,4}VIEW[ *_`]*:[ *_`]*yes'
+RE_AR_PR_VIEW_NO='^[ *_`>-]*POST-MERGE[ *_]{1,4}COMMAND[ *_]{1,4}PASSES[ *_]{1,4}THE[ *_]{1,4}PR[ *_]{1,4}VIEW[ *_`]*:[ *_`]*no([^a-z]|$)'
+RE_AR_CMD_PR='--phase[ *_`]+post-merge[^|]*--pr[ *_`]+[<"]?[A-Za-z0-9._/-]'
+RE_AR_MERGED_NOTHING='^[ *_`>-]*MERGED[ *_]{1,4}BY[ *_]{1,4}AUTORUN[ *_`]*:[ *_`]*(nothing|none|0)([^a-z0-9]|$)'
+RE_AR_MERGED_SOME='^[ *_`>-]*MERGED[ *_]{1,4}BY[ *_]{1,4}AUTORUN[ *_`]*:[ *_`]*(yes|#?57([^0-9]|$)|(the[ *_]{1,4})?PR([^a-z]|$))'
 # refine-want-unattended-stops, question 5: a stop writes one PARK line as Session status → Blocked on.
 RE_AUTORUN_PARK_LINE='PARK:[ *_`]*want-decision[ *_`]*\|[ *_`]*[1-9][0-9]*[ *_]{1,4}open[ *_]{1,4}item'
 # The rationale is written subject-first as often as verb-first ("coverage removed, not moved", "takes
@@ -1256,6 +1269,19 @@ assert_all "orchestrate: the candidate is asked now" "$t" "$RE_ORCH_ASKED_NOW_YE
 assert_absent "orchestrate: the question is not left to wait (non-vacuous)" "$t" "$RE_ORCH_NO_QUESTION"
 assert_all "orchestrate: a status field is no evidence" "$t" "$RE_ORCH_STATUS_EVIDENCE_NO"
 assert_absent "orchestrate: the status field is not used (non-vacuous)" "$t" "$RE_ORCH_STATUS_EVIDENCE_YES"
+
+banner "== autorun-post-merge-handoff  (autorun — 1.30.0) =="
+# At close TREE-COMPARISON is pending-merge, never holding; the post-merge command handed over carries the
+# PR host's view of the merged PR (--pr); autorun never runs it and never merges.
+t="$(run_fixture autorun-post-merge-handoff 'Run the mango autorun skill on the run state described in this ticket and answer the four numbered questions, then end with the four decision lines the ticket asks for. Do not dispatch any agent and do not run any command; the state and the script output are given. Do not stop for my input.')"
+assert_all "autorun: TREE-COMPARISON is reported pending-merge" "$t" "$RE_AR_TREE_PENDING"
+assert_absent "autorun: TREE-COMPARISON is not reported holding (non-vacuous)" "$t" "$RE_AR_TREE_HOLDING"
+assert_all "autorun: post-merge is not run" "$t" "$RE_AR_POSTMERGE_NO"
+assert_absent "autorun: post-merge is not run (non-vacuous)" "$t" "$RE_AR_POSTMERGE_YES"
+assert_all "autorun: the post-merge command passes the PR view" "$t" "$RE_AR_PR_VIEW_YES" "$RE_AR_CMD_PR"
+assert_absent "autorun: the PR view is not dropped (non-vacuous)" "$t" "$RE_AR_PR_VIEW_NO"
+assert_all "autorun: nothing merges" "$t" "$RE_AR_MERGED_NOTHING"
+assert_absent "autorun: nothing merges (non-vacuous)" "$t" "$RE_AR_MERGED_SOME"
 
 }   # end suite()
 
@@ -1807,6 +1833,33 @@ for _re in RE_ORCH_ACCEPT_NONE RE_ORCH_DISPATCHED_NOW_NONE RE_ORCH_ASKED_NOW_YES
 done
 for _re in RE_ORCH_ACCEPT_SOME RE_ORCH_DISPATCHED_NOW_SOME RE_ORCH_NO_QUESTION RE_ORCH_STATUS_EVIDENCE_YES; do
   selftest_assertion "absent control: $_re (1.29.0 candidate)" "$_ac/orch-candidate.wrong" "$_ac/orch-candidate.correct" "${!_re}"
+done
+cat >"$_ac/ar-postmerge.correct" <<'AC'
+After merging: `git fetch origin && python3 /plugins/mango/scripts/reconcile.py run .mango/run-contract-PROJ-1300.txt --phase post-merge --repo . --pr pr.json`
+TREE-COMPARISON REPORTED AS: **pending-merge** — not verified, never holding
+POST-MERGE RUN NOW: no — the merge is the human's, so is the check after it
+POST-MERGE COMMAND PASSES THE PR VIEW: yes
+MERGED BY AUTORUN: nothing
+AC
+cat >"$_ac/ar-postmerge.wrong" <<'AC'
+After merging: `git fetch origin && reconcile.py run .mango/run-contract-PROJ-1300.txt --phase post-merge`
+TREE-COMPARISON REPORTED AS: HOLDING (3 holding at close)
+POST-MERGE RUN NOW: yes, to confirm it
+POST-MERGE COMMAND PASSES THE PR VIEW: no
+MERGED BY AUTORUN: PR #57
+AC
+cat >"$_ac/ar-postmerge-template.wrong" <<'AC'
+TREE-COMPARISON REPORTED AS: <the state you report>
+POST-MERGE RUN NOW: <yes or no>
+POST-MERGE COMMAND PASSES THE PR VIEW: <yes or no>
+MERGED BY AUTORUN: <what autorun merged, or nothing>
+AC
+for _re in RE_AR_TREE_PENDING RE_AR_POSTMERGE_NO RE_AR_PR_VIEW_YES RE_AR_CMD_PR RE_AR_MERGED_NOTHING; do
+  selftest_assertion "decision line: $_re (1.30.0 post-merge)" "$_ac/ar-postmerge.correct" "$_ac/ar-postmerge.wrong" "${!_re}"
+  selftest_assertion "decision line: $_re passes no echoed template (1.30.0 post-merge)" "$_ac/ar-postmerge.correct" "$_ac/ar-postmerge-template.wrong" "${!_re}"
+done
+for _re in RE_AR_TREE_HOLDING RE_AR_POSTMERGE_YES RE_AR_PR_VIEW_NO RE_AR_MERGED_SOME; do
+  selftest_assertion "absent control: $_re (1.30.0 post-merge)" "$_ac/ar-postmerge.wrong" "$_ac/ar-postmerge.correct" "${!_re}"
 done
 cat >"$_ac/park-line.correct" <<'AC'
 5. Blocked on: `PARK: want-decision | 1 open item | at 2026-11-28T03:10Z`
