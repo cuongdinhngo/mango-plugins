@@ -2374,6 +2374,7 @@ class TestTicketStats(unittest.TestCase):
 
 import random  # noqa: E402
 
+import mango_restack as mr  # noqa: E402
 import mango_sched as ms  # noqa: E402
 
 SCHED_HARNESS = {
@@ -3093,6 +3094,202 @@ class TestSchedAskFirst(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("parked=0 ", out, "the park is over at fleet end")
         self.assertTrue(out.strip().endswith("inbox_answers=2"), out)
+
+
+class TestSchedRestack(unittest.TestCase):
+    """1.29.0 — after a stack's base PR is squash-merged, `restack` prepares the child's merge commit, and
+    prints it only when its patch equals the child's own; it never moves a ref."""
+
+    STORE = "".join(f"line {i}\n" for i in range(1, 9))
+
+    def stack(self, parent_merge="squash"):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": ["PROJ-1"]})
+        git(r.dir, "config", "user.name", "t")
+        git(r.dir, "config", "user.email", "t@example.com")
+        Path(r.dir, "src").mkdir()
+        Path(r.dir, "src", "store.py").write_text(self.STORE, encoding="utf-8")
+        git(r.dir, "add", "-A")
+        git(r.dir, "commit", "-q", "-m", "store")
+        r.plan_doc("PROJ-1", ["src/store.py"], branch="feat/PROJ-1-x")
+        wt1 = Path(r.dir, ".worktrees", "PROJ-1")
+        Path(wt1, "src", "store.py").write_text(self.STORE.replace("line 2\n", "line 2 parent\n"), encoding="utf-8")
+        git(str(wt1), "add", "src/store.py")
+        git(str(wt1), "commit", "-q", "-m", "PROJ-1 change")
+        self.tip = git(str(wt1), "rev-parse", "HEAD").stdout.strip()
+        wt2 = Path(r.dir, ".worktrees", "PROJ-2")
+        git(r.dir, "worktree", "add", "-q", "-b", "feat/PROJ-2-y", str(wt2), "feat/PROJ-1-x")
+        Path(wt2, "docs", "tickets", "PROJ-2.work.md").write_text(sched_doc("PROJ-2", ["src/store.py", "src/new.py"]),
+                                                                    encoding="utf-8")
+        Path(wt2, ".mango").mkdir()
+        Path(wt2, ".mango", "run-contract-PROJ-2.txt").write_text(
+            f"RUN CONTRACT v1\n  key: PROJ-2\n  base: feat/PROJ-1-x@{self.tip}\n", encoding="utf-8")
+        Path(wt2, "src", "store.py").write_text(self.STORE.replace("line 2\n", "line 2 child\n"), encoding="utf-8")
+        Path(wt2, "src", "new.py").write_text("new\n", encoding="utf-8")
+        git(str(wt2), "add", "src")
+        git(str(wt2), "commit", "-q", "-m", "PROJ-2 change")
+        self.head = git(str(wt2), "rev-parse", "HEAD").stdout.strip()
+        if parent_merge == "squash":
+            git(r.dir, "merge", "-q", "--squash", "feat/PROJ-1-x")
+            git(r.dir, "commit", "-q", "-m", "PROJ-1 (#11)")
+        elif parent_merge == "merge":
+            git(r.dir, "merge", "-q", "--no-ff", "-m", "Merge #11", "feat/PROJ-1-x")
+        Path(r.dir, "other.txt").write_text("another ticket\n", encoding="utf-8")
+        git(r.dir, "add", "-A")
+        git(r.dir, "commit", "-q", "-m", "another ticket lands")
+        self.prs = [{"number": 11, "state": "OPEN" if parent_merge is None else "MERGED",
+                     "headRefName": "feat/PROJ-1-x", "baseRefName": "main", "headRefOid": self.tip},
+                    {"number": 12, "state": "OPEN", "headRefName": "feat/PROJ-2-y", "baseRefName": "feat/PROJ-1-x"}]
+        return r
+
+    @staticmethod
+    def run_restack(r, prs):
+        pf = Path(r.dir, ".git", "prs.json")
+        pf.write_text(json.dumps(prs), encoding="utf-8")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = mr.main(["--repo", r.dir, "--tickets", *r.keys, "--prs", str(pf)])
+        return buf.getvalue(), code
+
+    def restack(self, r, prs=None):
+        out, code = self.run_restack(r, self.prs if prs is None else prs)
+        self.assertEqual(code, 0, out)
+        lines = [ln for ln in out.splitlines() if ln.startswith("RESTACK:")]
+        self.assertEqual(len(lines), 1, out)
+        return lines[0]
+
+    def setUp(self):
+        version = subprocess.run(["git", "--version"], capture_output=True, text=True).stdout
+        nums = [int(x) for x in re.findall(r"\d+", version)[:2]]
+        if nums < [2, 40]:
+            self.skipTest(f"git merge-tree --merge-base needs git 2.40+ ({version.strip()})")
+
+    def test_a_squashed_base_gets_a_prepared_fast_forward_merge_with_only_its_own_change(self):
+        r = self.stack()
+        self.assertNotEqual(git(r.dir, "merge-tree", "--write-tree", "main", self.head).returncode, 0,
+                            "the plain merge conflicts — the case restack exists for")
+        refs_before = git(r.dir, "for-each-ref").stdout
+        line = self.restack(r)
+        self.assertRegex(line, r"^RESTACK: PROJ-2 \| prepared \| [0-9a-f]{40} \| a fast-forward of feat/PROJ-2-y: "
+                               r"#11 was squash-merged, its own change replayed on main, same patch; "
+                               r"retarget #12 to main$")
+        sha = line.split(" | ")[2]
+        self.assertEqual(git(r.dir, "rev-parse", f"{sha}^1").stdout.strip(), self.head)
+        self.assertEqual(git(r.dir, "rev-parse", f"{sha}^2").stdout.strip(),
+                         git(r.dir, "rev-parse", "main").stdout.strip())
+        self.assertEqual(git(r.dir, "show", f"{sha}:src/store.py").stdout,
+                         self.STORE.replace("line 2\n", "line 2 child\n"))
+        self.assertEqual(git(r.dir, "show", f"{sha}:other.txt").stdout, "another ticket\n")
+        self.assertEqual(git(r.dir, "for-each-ref").stdout, refs_before, "restack never moves a ref")
+        self.assertEqual(self.restack(r), line, "the same repo state prepares the same commit")
+
+    def test_a_nearby_change_on_main_makes_the_patch_differ_and_nothing_is_prepared(self):
+        r = self.stack()
+        Path(r.dir, "src", "store.py").write_text(
+            self.STORE.replace("line 2\n", "line 2 parent\n").replace("line 5\n", "line 5 main\n"), encoding="utf-8")
+        git(r.dir, "commit", "-q", "-am", "main edits near")
+        line = self.restack(r)
+        self.assertEqual(line, "RESTACK: PROJ-2 | not-prepared | main also changed src/store.py — the replayed "
+                               "patch differs from its own; a human merges")
+
+    def test_a_conflicting_change_on_main_is_not_prepared(self):
+        r = self.stack()
+        Path(r.dir, "src", "store.py").write_text(self.STORE.replace("line 2\n", "line 2 main\n"), encoding="utf-8")
+        git(r.dir, "commit", "-q", "-am", "main rewrites line 2")
+        self.assertEqual(self.restack(r),
+                         "RESTACK: PROJ-2 | not-prepared | replaying its own change on main conflicts in src/store.py")
+
+    def test_a_base_merged_with_a_merge_commit_needs_no_restack(self):
+        r = self.stack(parent_merge="merge")
+        self.assertEqual(self.restack(r), "RESTACK: PROJ-2 | not-needed | #11 merged with its own commits — a plain "
+                                          "merge of main applies")
+
+    def test_an_unmerged_base_and_a_snapshot_without_the_tip(self):
+        r = self.stack(parent_merge=None)
+        self.assertEqual(self.restack(r), "RESTACK: PROJ-2 | not-needed | its base feat/PROJ-1-x (#11) is not merged")
+        prs = [dict(self.prs[0], state="MERGED"), self.prs[1]]
+        del prs[0]["headRefOid"]
+        self.assertEqual(self.restack(r, prs), "RESTACK: PROJ-2 | not-prepared | the PR snapshot has no headRefOid "
+                                               "for #11 — add it to the --json fields")
+
+    def test_a_child_not_built_on_the_base_tip_is_not_prepared(self):
+        r = self.stack()
+        prs = [dict(self.prs[0], headRefOid=git(r.dir, "rev-parse", "main").stdout.strip()), self.prs[1]]
+        self.assertIn("not-needed", self.restack(r, prs), "a tip already on main is a plain merge")
+        wt1 = Path(r.dir, ".worktrees", "PROJ-1")
+        Path(wt1, "late.txt").write_text("late\n", encoding="utf-8")
+        git(str(wt1), "add", "late.txt")
+        git(str(wt1), "commit", "-q", "-m", "late parent commit")
+        late = git(str(wt1), "rev-parse", "HEAD").stdout.strip()
+        prs = [dict(self.prs[0], headRefOid=late), self.prs[1]]
+        self.assertEqual(self.restack(r, prs), f"RESTACK: PROJ-2 | not-prepared | feat/PROJ-2-y is not built on "
+                                               f"#11's last commit {late[:12]}")
+
+    def test_a_ticket_on_the_default_branch_prints_no_restack_line(self):
+        r = SchedRepo(self, {"PROJ-1": []})
+        r.plan_doc("PROJ-1", ["a.txt"], branch="feat/PROJ-1-x")
+        out, code = self.run_restack(r, [{"number": 4, "state": "OPEN", "headRefName": "feat/PROJ-1-x"}])
+        self.assertEqual((code, out), (0, ""))
+
+    def test_the_scheduler_has_no_restack_and_restack_needs_a_snapshot(self):
+        self.assertEqual(ms.main(["restack", "--tickets", "PROJ-1"]), 1, "the scheduler only reads")
+        self.assertEqual(mr.main(["--tickets", "PROJ-1"]), 1)
+
+
+class TestSchedExternalHistory(unittest.TestCase):
+    """1.29.0 — a dependency that landed before PRs were used: a commit naming it is a candidate the human
+    confirms; it never counts on its own, and an accepted commit is re-verified on every call."""
+
+    def fleet(self):
+        r = SchedRepo(self, {"PROJ-1": ["PROJ-268"]})
+        for msg in ("PROJ-268: add the setup command", "PROJ-2680 unrelated", "XPROJ-268 unrelated"):
+            git(r.dir, "commit", "-q", "--allow-empty", "-m", msg)
+        self.hit = git(r.dir, "log", "-1", "--skip=2", "--format=%H").stdout.strip()
+        return r
+
+    def test_a_commit_naming_the_dependency_is_only_a_candidate(self):
+        r = self.fleet()
+        out, code = r.run("plan")
+        self.assertEqual(code, 2, out)
+        self.assertIn(f"main has candidate commit(s) {self.hit[:12]} \"PROJ-268: add the setup command\" — ask "
+                      f"the human whether one lands PROJ-268; only on their yes pass --accept-external "
+                      f"PROJ-268=<sha> to every call", out)
+        self.assertNotIn("PROJ-2680", out)
+        self.assertNotIn("XPROJ", out)
+
+    def test_an_accepted_commit_satisfies_it_and_is_reverified(self):
+        r = self.fleet()
+        out, code = r.run("plan", "--accept-external", f"PROJ-268={self.hit[:10]}")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"EXTERNAL: PROJ-1 → PROJ-268 | satisfied | commit {self.hit[:12]} on main, accepted by "
+                      f"the human", out)
+        other = git(r.dir, "log", "-1", "--format=%H").stdout.strip()
+        out, code = r.run("plan", "--accept-external", f"PROJ-268={other}")
+        self.assertEqual(code, 2, out)
+        self.assertIn("its subject does not name PROJ-268", out)
+        git(r.dir, "checkout", "-q", "-b", "side")
+        git(r.dir, "commit", "-q", "--allow-empty", "-m", "PROJ-268 side work")
+        side = git(r.dir, "rev-parse", "HEAD").stdout.strip()
+        git(r.dir, "checkout", "-q", "main")
+        out, code = r.run("plan", "--accept-external", f"PROJ-268={side}")
+        self.assertEqual(code, 2, out)
+        self.assertIn("the commit is not on main", out)
+        out, code = r.run("plan", "--accept-external", "PROJ-268=0123456789")
+        self.assertEqual(code, 2, out)
+        self.assertIn("no such commit in this clone", out)
+
+    def test_an_acceptance_for_no_dependency_and_a_malformed_one_are_refused(self):
+        r = self.fleet()
+        out, code = r.run("plan", "--accept-external", f"PROJ-268={self.hit}", f"PROJ-9={self.hit}")
+        self.assertEqual(code, 2, out)
+        self.assertIn("--accept-external names PROJ-9, which no ticket in --tickets depends on outside the fleet", out)
+        out, code = r.run("plan", "--accept-external", "PROJ-268=main")
+        self.assertEqual(code, 1, out)
+
+    def test_no_naming_commit_keeps_the_old_refusal(self):
+        r = SchedRepo(self, {"PROJ-1": ["PROJ-77"]})
+        out, code = r.run("plan")
+        self.assertEqual(code, 2, out)
+        self.assertIn("depends_on names PROJ-77, not in --tickets — it has no merged PR", out)
 
 
 class TestSchedSafetyProperty(unittest.TestCase):

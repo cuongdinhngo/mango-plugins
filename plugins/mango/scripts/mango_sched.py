@@ -32,7 +32,11 @@ happen next. The skill performs every action. The same repo state gives byte-ide
   changelist --doc FILE                            `CHANGE LIST: readable | …` or `CHANGE LIST: UNREADABLE | …`
                                                    (exit 2) — what the scheduler reads from one working doc
 
-Common: --repo DIR (default: the current directory).
+`mango_restack.py` (a sibling script) prepares the merge commit a stacked PR needs after its base PR
+was squash-merged; it is the only script that writes git objects. This one only reads.
+
+Common: --repo DIR (default: the current directory) · --accept-external DEP=SHA … (a commit the human
+confirmed lands an out-of-fleet dependency; re-verified on every call).
 
 State is DERIVED, never stored: there is no state file and no lock file. A ticket's state comes from, in
 order: its PR (merged / closed / open), a `PARK:` line in its working doc's `Session status`, the
@@ -52,7 +56,9 @@ and a wait behind an open PR prints `WAITING ON YOU:`.
 
 A dependency outside --tickets is read from repo evidence only: a MERGED PR in the snapshot satisfies it, and
 a dependency whose own `depends_on` lists the ticket (its parent epic) is ignored; each prints an `EXTERNAL:`
-line. Anything else is refused.
+line. Anything else is refused — and when commits on the default branch name the dependency, the refusal
+lists them as candidates; one counts only once the human names it with --accept-external, and is checked
+again every call (on the default branch, its subject names the dependency).
 
 Exit codes: 0 ok · 2 refused (a ticket file or `depends_on` key missing, an unsettled dependency, a cycle)
 · 3 not checkable (git unreadable) · 1 usage.
@@ -101,6 +107,16 @@ def git(repo, *args, check=False):
     if check and out.returncode != 0:
         raise NotCheckable(f"git {' '.join(args)} failed: {out.stderr.strip()[:200]}")
     return out.returncode, out.stdout
+
+
+def main_ref(repo, default):
+    code, _ = git(repo, "rev-parse", "--verify", "--quiet", f"origin/{default}")
+    return f"origin/{default}" if code == 0 else default
+
+
+def names_key(text, key):
+    """True when <text> names <key> as a whole key (PROJ-26 never matches PROJ-268 or XPROJ-26)."""
+    return re.search(rf"(?<![A-Za-z0-9-]){re.escape(key)}(?![0-9A-Za-z])", text or "") is not None
 
 
 def load_config(repo):
@@ -364,23 +380,33 @@ def observe(repo, keys, prs, running, overrides):
             "contract_sha": cbase.group(2) if cbase else None,
         }
     external = []
+    accepted = dict(overrides.get("accept_external") or {})
+    ref = main_ref(repo, overrides.get("default") or "main")
     for key in keys:
         for dep in tickets[key]["deps"]:
             if dep in tickets:
                 continue
-            how = external_dep(repo, cfg["tickets_dir"], dep, key, pr_list)
+            how = external_dep(repo, cfg["tickets_dir"], dep, key, pr_list, ref, accepted.get(dep))
             if how is None:
                 raise Refused(f"{key}: depends_on names {dep}, not in --tickets — it has no merged PR and is not "
                               f"{key}'s parent epic; add it to the fleet, or merge it first")
             external.append((key, dep, how))
-    return {"orch": orch, "tickets": tickets, "order": list(keys), "external_deps": external}
+    unused = sorted(set(accepted) - {dep for _, dep, _ in external})
+    if unused:
+        raise Refused(f"--accept-external names {', '.join(unused)}, which no ticket in --tickets depends on "
+                      f"outside the fleet")
+    return {"orch": orch, "tickets": tickets, "order": list(keys), "external_deps": external,
+            "prs": pr_list}
 
 
-def external_dep(repo, tickets_dir, dep, key, pr_list):
+def external_dep(repo, tickets_dir, dep, key, pr_list, ref="main", accepted=None):
     """Why an out-of-fleet dependency does not hold <key> back, or None when nothing shows it is settled.
-    Only repo evidence counts: a MERGED PR in the snapshot, or the dependency's own ticket listing <key> in
+    Only repo evidence counts: a MERGED PR in the snapshot, the dependency's own ticket listing <key> in
     its `depends_on` (an epic waits on its children; a child naming its epic is a parent link, not a
-    prerequisite). A `status:` field is never read — a ticket's own claim is not evidence."""
+    prerequisite), or a commit on <ref> the HUMAN accepted (`--accept-external DEP=SHA`) — re-verified on
+    every call: it exists, it is on <ref>, and its subject names DEP. A commit that merely names DEP is a
+    candidate: it refuses, naming the candidates, and is never accepted on its own. A `status:` field is
+    never read — a ticket's own claim is not evidence."""
     merged = sorted((p for p in pr_list if str(p.get("state", "")).upper() == "MERGED"
                      and re.search(rf"(^|[/_-]){re.escape(dep)}([_-]|$)", p.get("headRefName", ""))),
                     key=lambda p: str(p.get("number")))
@@ -389,6 +415,28 @@ def external_dep(repo, tickets_dir, dep, key, pr_list):
     tfile = ticket_file(repo, tickets_dir, dep)
     if tfile and key in as_list(frontmatter(read_text(tfile) or "").get("depends_on")):
         return f"ignored | parent epic (its depends_on lists {key})"
+    if accepted:
+        code, full = git(repo, "rev-parse", "--verify", "--quiet", f"{accepted}^{{commit}}")
+        if code != 0:
+            raise Refused(f"--accept-external {dep}={accepted}: no such commit in this clone")
+        full = full.strip()
+        code, _ = git(repo, "merge-base", "--is-ancestor", full, ref)
+        if code != 0:
+            raise Refused(f"--accept-external {dep}={accepted}: the commit is not on {ref}")
+        _, subject = git(repo, "log", "-1", "--format=%s", full)
+        if not names_key(subject, dep):
+            raise Refused(f"--accept-external {dep}={accepted}: its subject does not name {dep} "
+                          f"(\"{subject.strip()[:80]}\")")
+        return f"satisfied | commit {full[:12]} on {ref}, accepted by the human"
+    code, log = git(repo, "log", ref, "--format=%H%x09%s", "-F", f"--grep={dep}")
+    found = [ln.split("\t", 1) for ln in log.splitlines() if code == 0 and "\t" in ln]
+    found = [(h, subj) for h, subj in found if names_key(subj, dep)]
+    if found:
+        named = ", ".join(f"{h[:12]} \"{subj[:60]}\"" for h, subj in found[:3])
+        more = f" (+{len(found) - 3} more)" if len(found) > 3 else ""
+        raise Refused(f"{key}: depends_on names {dep}, not in --tickets, with no merged PR in the snapshot; "
+                      f"{ref} has candidate commit(s) {named}{more} — ask the human whether one lands {dep}; "
+                      f"only on their yes pass --accept-external {dep}=<sha> to every call")
     return None
 
 
@@ -1002,20 +1050,19 @@ def preflight_lines(S, repo, default="main", settings=None):
 
 def cmd_recheck(S, repo, default):
     st = derive(S)
-    code, _ = git(repo, "rev-parse", "--verify", "--quiet", f"origin/{default}")
-    main_ref = f"origin/{default}" if code == 0 else default
+    ref = main_ref(repo, default)
     for k in S["order"]:
         t = S["tickets"][k]
         if st[k] not in ("PR_OPEN", "PARKED") or not t["pr"] or t["pr"]["state"] != "OPEN" or not t["branch"]:
             continue
-        code, mb = git(repo, "merge-base", main_ref, t["branch"])
+        code, mb = git(repo, "merge-base", ref, t["branch"])
         if code != 0:
-            print(f"RECHECK: {k} | not-checkable | no merge base with {main_ref}")
+            print(f"RECHECK: {k} | not-checkable | no merge base with {ref}")
             continue
-        _, moved = git(repo, "-c", "core.quotepath=off", "diff", "--name-only", "-z", mb.strip(), main_ref)
+        _, moved = git(repo, "-c", "core.quotepath=off", "diff", "--name-only", "-z", mb.strip(), ref)
         moved = {p for p in moved.split("\0") if p}
         if not moved:
-            print(f"RECHECK: {k} | current | {main_ref} has not moved")
+            print(f"RECHECK: {k} | current | {ref} has not moved")
             continue
         mine = set(t["paths"]) if t["paths"] is not None else None
         if mine is None:
@@ -1149,7 +1196,7 @@ def parse(argv):
     cmd, rest = argv[0], list(argv[1:])
     opts = {"repo": ".", "tickets": [], "prs": None, "running": {}, "k_build": None, "k_plan": None,
             "json": False, "default": "main", "key": None, "collector": None, "started": None, "now": None,
-            "runners": None, "failed": 0, "doc": None, "merge_settings": None}
+            "runners": None, "failed": 0, "doc": None, "merge_settings": None, "accept_external": {}}
     if cmd == "explain" and rest and not rest[0].startswith("--"):
         opts["key"] = rest.pop(0)
     i = 0
@@ -1168,6 +1215,15 @@ def parse(argv):
                 if v not in ("plan", "build"):
                     raise SystemExit(f"--running takes KEY=plan|build, got {rest[i]}")
                 opts["running"][k] = v
+                i += 1
+            continue
+        if a == "--accept-external":
+            i += 1
+            while i < len(rest) and not rest[i].startswith("--"):
+                k, _, v = rest[i].partition("=")
+                if not k or not re.fullmatch(r"[0-9a-f]{7,40}", v):
+                    raise SystemExit(f"--accept-external takes DEP=SHA (7-40 hex), got {rest[i]}")
+                opts["accept_external"][k] = v
                 i += 1
             continue
         if a == "--json":

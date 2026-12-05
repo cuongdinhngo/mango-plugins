@@ -44,8 +44,9 @@ The second reached it but built its tickets one at a time; 1.26.0 fixes the four
 third ran end to end on 1.26.0 — three PRs and the collector PR, one park answered in the inbox, nothing
 merged by the fleet — but its tickets were one lane, so the speed claim is still untested; 1.27.0 cuts
 the human work it needed. The fourth ran end to end on 1.27.0 — two PRs and the collector PR, one park,
-nothing merged by the fleet — again one lane; 1.28.0 cuts the three human touches it caused, and no fleet
-has run on that yet. Its safety
+nothing merged by the fleet — again one lane; 1.28.0 cuts the three human touches it caused, and 1.29.0
+prepares the merge a squash-merged stack base leaves behind and asks about a dependency that predates the
+PR history. No fleet has run on either yet. Its safety
 boundaries are not Experimental — it never merges, a want-decision parks, a conflict parks.
 
 The **counted-line checker** (`scripts/check_lines.py`, 1.13.0): that the harness

@@ -2553,7 +2553,7 @@ def validate_counted_line_checker():
 # --- v1.16.0: the per-skill smoke guard ----------------------------------------------------------
 def validate_eval_guard():
     """v1.16.0 — the behavioural eval suite is retired. What replaces it is a per-skill smoke
-    guard (six fixtures at v1.16.0, seven since v1.17.0, eight since v1.19.0, thirteen since Track S, fourteen since S4, fifteen since Track O, sixteen since 1.26.0, eighteen since 1.27.0, nineteen since 1.28.0), and this is the check that keeps it real: each exists, run.sh dispatches
+    guard (six fixtures at v1.16.0, seven since v1.17.0, eight since v1.19.0, thirteen since Track S, fourteen since S4, fifteen since Track O, sixteen since 1.26.0, eighteen since 1.27.0, nineteen since 1.28.0, twenty-one since 1.29.0), and this is the check that keeps it real: each exists, run.sh dispatches
     it, and FIXTURE_SKILLS keys it to the skill it exercises — without that key the per-skill trigger
     cannot select it, which is the whole mechanism. A fixture that exists but is never dispatched is
     not coverage; a fixture that is dispatched but not mapped cannot be triggered by a skill edit.
@@ -2613,6 +2613,12 @@ def validate_eval_guard():
         "orchestrate-park-ask-attended": ("orchestrate",
             "1.28.0 — an attended fleet asks a park at once, after the tick's dispatch, in chat while a "
             "runner is in flight; nothing assumed"),
+        "orchestrate-restack-asks-push": ("orchestrate",
+            "1.29.0 — a merge prepared after a squashed base parks as a conflict and is asked; nothing is "
+            "pushed or retargeted before the answer"),
+        "orchestrate-external-candidate-asks": ("orchestrate",
+            "1.29.0 — a candidate commit for an out-of-fleet dependency is asked; never accepted unasked, "
+            "never settled by a status field"),
     }
     fixtures = ROOT / "tests" / "eval" / "fixtures"
     runsh = ROOT / "tests" / "eval" / "run.sh"
@@ -3752,11 +3758,33 @@ def validate_orchestrate():
         calls = re.findall(r"git\(\s*\w+\s*,\s*(?:\"-c\"\s*,\s*\"[^\"]+\"\s*,\s*)?\"([a-z-]+)\"(?:\s*,\s*\"([a-z-]+)\")?", src)
         check(bool(calls), "orchestrate: cannot find mango_sched.py's git calls")
         for sub, arg in calls:
-            ok = sub in ("rev-parse", "merge-base", "diff", "check-ignore") or (sub == "worktree" and arg == "list")
+            ok = sub in ("rev-parse", "merge-base", "diff", "check-ignore", "log") or (sub == "worktree" and arg == "list")
             check(ok, f"orchestrate: mango_sched.py runs `git {sub} {arg}`, which is not a read — the scheduler "
                       "reports; the skill performs every action")
+        check(src.count("subprocess.run") == 1 and "def git(" in src,
+              "orchestrate: mango_sched.py runs git through its one `git(` helper only — a second subprocess "
+              "call would escape the read-only check above")
         check("UNKNOWN conflicts with every other writer" in src,
               "orchestrate: an unknown change list must conflict with every writer, never count as disjoint")
+    restack = plugin / "scripts" / "mango_restack.py"
+    if check(restack.exists(), "orchestrate: plugins/mango/scripts/mango_restack.py must ship inside the plugin"):
+        # 1.29.0 — the restack script may write git OBJECTS (a tree, one commit) and nothing else: no ref,
+        # no worktree, no file, no push. Every git call goes through `git(` (reads) or `git_io(`.
+        src = restack.read_text(encoding="utf-8")
+        for banned, why in ((r"\bwrite_text\b", "write_text"), (r"open\([^)]*['\"]w['\"]", "open(..., 'w')"),
+                            (r"\bos\.(replace|remove|rename)\b", "os.replace/remove/rename"),
+                            (r"\bshutil\.", "shutil")):
+            check(re.search(banned, src) is None, f"orchestrate: mango_restack.py may not call {why}")
+        check(src.count("subprocess.run") == 1 and "def git_io(" in src,
+              "orchestrate: mango_restack.py runs git through its one `git_io(` helper only")
+        calls = re.findall(r"git(?:_io)?\(\s*\w+\s*,\s*(?:\"-c\"\s*,\s*\"[^\"]+\"\s*,\s*)?\"([a-z-]+)\"", src)
+        check(len(calls) >= 8, "orchestrate: cannot find mango_restack.py's git calls")
+        for sub in calls:
+            check(sub in ("rev-parse", "merge-base", "diff", "log", "merge-tree", "patch-id", "commit-tree"),
+                  f"orchestrate: mango_restack.py runs `git {sub}` — it writes objects only, never a ref, a "
+                  "worktree or a push")
+        check("RESTACK: {k} | {restack_one(" in src and '"--write-tree"' in src,
+              "orchestrate: mango_restack.py must print its verdict as `RESTACK:` lines from merge-tree --write-tree")
     runner = plugin / "agents" / "ticket-runner.md"
     if check(runner.exists(), "orchestrate: agents/ticket-runner.md is missing"):
         body = runner.read_text(encoding="utf-8")
