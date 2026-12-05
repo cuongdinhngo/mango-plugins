@@ -38,22 +38,23 @@ are the verdict** — quote its lines, never restate them, never act on a ticket
 - **Any OS.** Run shell steps in the host's Bash (Git Bash on Windows) with `/` in paths; call scripts
   with `python3`, or `py -3` / `python` where `python3` is missing or is the Windows Store stub.
 - `<wt>` = `orchestrate.worktree_dir` resolved against the repo (default `.worktrees`). Inside the repo it
-  must be git-ignored; outside it (e.g. `../<repo>-wt`) it needs nothing. The `PREFLIGHT: worktree_dir`
-  line says which; on `STOP`, ask the human to add it to `.gitignore` or move `worktree_dir`, and stop.
+  must be git-ignored; outside it, nothing. The `PREFLIGHT: worktree_dir` line says which; on `STOP`, ask
+  the human to add it to `.gitignore` or move `worktree_dir`, and stop.
   Never edit `.gitignore` yourself.
 
 ## `--plan-only`
 
-Run `mango_sched.py waves` and `mango_sched.py plan` with the same `--tickets` and the tick's PR
-snapshot (`--prs`), print both outputs as they are, and stop: no worktree, no dispatch, no authorisation —
-it reads only. Name every `PREFLIGHT:` line that is not `ok` first: each is a fix the human makes before
-leaving, not one a runner meets at 03:00. Then quote the `LANE:` and `LANES:` lines. A ticket with no Gate-2 change
-list is previewed from its `touches` frontmatter or shown with unknown files — an estimate, never an
+Run `mango_sched.py waves` (with `--merge-settings`) and `mango_sched.py plan` with the same `--tickets`
+and the tick's PR snapshot (`--prs`), print both outputs as they are, and stop: no worktree, no dispatch,
+no authorisation — it reads only. Name every `PREFLIGHT:` line that is not `ok` first, then quote the
+`LANE:`, `LANES:` and `HANDOVER:` lines. A ticket without a Gate-2 change list is an estimate, never an
 admission.
 
 ## Handover authorisation (before the first dispatch)
 
-Run `mango_sched.py waves --default <default>` first: a `PREFLIGHT: … | STOP` line stops the fleet here.
+Run `mango_sched.py waves --default <default> --merge-settings <file>` first — on GitHub the file is
+`gh api repos/{owner}/{repo} --jq '{allow_squash_merge,allow_rebase_merge,allow_merge_commit}'`; on
+another host omit the flag. A `PREFLIGHT: … | STOP` line stops the fleet here.
 
 Take **one explicit authorisation naming exactly**: push each fleet ticket's own branch; open each
 ticket's PR against the base the script names; comment on each ticket's own PR; push one
@@ -66,12 +67,15 @@ printed, the `LANES:` line, any `LANES ESTIMATE:` line and every `PREFLIGHT:` li
 `merge_strategy | WARN` included. Each option carries a one-line reason and a score `x/10`, the
 recommended option first:
 
-- grant as named, and start now;
-- fix the named preflight or estimate first (add `touches:`, change the repo's merge setting), then ask
-  again — recommended over starting when a `WARN` or `LANES ESTIMATE:` would cost the night;
+- grant and start now, **attended** — ask each park as it happens;
+- grant and start now, **unattended** — parks wait for my next message;
+- fix the named preflight or estimate first (add `touches:`, turn off squash merging), then ask again;
 - do not start.
 
-On the grant, record the fleet's start as `date -u +%Y-%m-%dT%H:%M:%SZ`; `FLEET ROW` measures from it.
+**Recommend only what the `HANDOVER:` line names:** `fix-first` → fixing first; `start` → a grant,
+attended unless the human said they are leaving. On the grant, record the start
+(`date -u +%Y-%m-%dT%H:%M:%SZ`, which `FLEET ROW` measures from) and the mode: a grant that does not say
+attended is unattended.
 
 ## The tick
 
@@ -119,12 +123,16 @@ agents and finding none; otherwise name each one and stop it.
 
 ### Parked tickets
 
-A parked ticket has freed its slot; keep ticking. When the host offers a push notification and a human
-asked for one, send `<KEY> parked: <reason>, <n> open item(s)`.
+A parked ticket has freed its slot; keep ticking. **Never hold a tick behind a question:** act on every
+`SCHED:` line first; while a runner is in flight, ask as numbered questions in chat at the end of the
+reply, never the typed question UI, which holds the session.
 
-Never ask while no human message has arrived: a park waits. **When the human sends any message while a
-ticket is parked, run `inbox` for every parked ticket in that same reply** — ask the questions there;
-never tell the human to type the `inbox` command.
+- **Attended** → in the reply whose tick prints `PARKED`, run `inbox` for that ticket.
+- **Unattended** → never ask while no human message has arrived: a park waits. When the host offers a
+  push notification and a human asked for one, send `<KEY> parked: <reason>, <n> open item(s)`.
+
+**When the human sends any message while a ticket is parked, run `inbox` for every parked ticket in that
+same reply** — never tell the human to type the `inbox` command.
 
 ## Fleet end
 
@@ -136,15 +144,15 @@ merge checklist and the `FLEET ROW: tickets=…` line. It is a mandatory read; n
 
 For each ticket the plan shows `PARKED`, read its doc's `PARK:` line and the open items it counts (the
 Clarifications rows for human decision, or the stop `autorun` reported). Ask with the host's typed
-question UI if it has one (on Claude Code, `AskUserQuestion`), else as numbered questions in chat — at
-most four questions per call, grouped by ticket, the open question verbatim. Each option carries a
-one-line reason and a score `x/10`, the recommended option first. When more than one question is open,
+question UI if it has one (on Claude Code, `AskUserQuestion`) and no runner is in flight, else as
+numbered questions in chat — at most four questions per call, grouped by ticket, the open question
+verbatim. Each option carries a one-line reason and a score `x/10`, the recommended option first. When more than one question is open,
 add one option, "accept every recommended answer": choosing it is the human's reply to each of those
 questions, recorded `by human (inbox answer — accepted the recommendation)`.
 
 - Record each answer **in that ticket's own working doc** — the copy inside its worktree
-  (`<wt>/<KEY>/…`), never the main checkout's: the Clarifications row resolved `by human`, a
-  Decision-log row, and **Blocked on:** cleared. One ticket's answer never closes another's.
+  (`<wt>/<KEY>/…`), never the main checkout's: the Clarifications row resolved
+  `by human (inbox answer)`, a Decision-log row, and **Blocked on:** cleared. One ticket's answer never closes another's.
 - `permission` → the human grants it (an allow rule) or the ticket stays parked. `conflict`,
   `env-fault`, `gate-red`, `privacy` → cleared only on the human's word that it is fixed.
 - **Silence never approves**: an unanswered item stays parked. **Nor does a grant given before the park**

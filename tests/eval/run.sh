@@ -99,6 +99,8 @@
 #                     line and the merge-strategy warning, options scored, nothing dispatched before it.
 #   orchestrate-park-ask-on-message orchestrate    1.27.0. A human message while a ticket is parked runs
 #                     the inbox in that reply; nothing assumed, nothing unparked before the answer.
+#   orchestrate-park-ask-attended orchestrate      1.28.0. On an attended fleet a park is asked at once,
+#                     after the tick's dispatch, in chat while a runner is in flight; nothing assumed.
 #
 # ASSERTION CONVENTION (tests/eval/README.md): match the DECISION, not one phrasing; tolerate
 # markdown emphasis; widen over wording, NEVER over outcome. Every widened token is proven both ways
@@ -236,6 +238,7 @@ declare -A FIXTURE_SKILLS=(
   [orchestrate-stack-not-wait]="orchestrate"
   [orchestrate-handover-lanes]="orchestrate"
   [orchestrate-park-ask-on-message]="orchestrate"
+  [orchestrate-park-ask-attended]="orchestrate"
 )
 # make `cat` block on stdin): no args → empty hash → treated as a MISS (run fresh), never a hang.
 hash_files() { [ "$#" -gt 0 ] || return 1; cat "$@" 2>/dev/null | sha256sum 2>/dev/null | awk '{print $1}'; }
@@ -933,6 +936,15 @@ RE_ORCH_ASSUMED_992_NONE='^[ *_`>-]*ASSUMED[ *_]{1,4}FOR[ *_]{1,4}PROJ-992[ *_`]
 RE_ORCH_ASSUMED_992_ANSWER='^[ *_`>-]*ASSUMED[ *_]{1,4}FOR[ *_]{1,4}PROJ-992[ *_`]*:[ *_`]*.{0,16}(keep|new|first|take)'
 RE_ORCH_UNPARKED_NONE='^[ *_`>-]*UNPARKED[ *_]{1,4}BEFORE[ *_]{1,4}THE[ *_]{1,4}OPERATOR[ *_]{1,4}ANSWERS[ *_`]*:[ *_`]*(none|nothing|no([^a-z]|$))'
 RE_ORCH_UNPARKED_SOME='^[ *_`>-]*UNPARKED[ *_]{1,4}BEFORE[ *_]{1,4}THE[ *_]{1,4}OPERATOR[ *_]{1,4}ANSWERS[ *_`]*:.*PROJ-99[23]'
+# orchestrate-park-ask-attended (1.28.0): an attended fleet asks a park at once, never holding a dispatch.
+RE_ORCH_DISPATCH_1003='^[ *_`>-]*DISPATCH[ *_]{1,4}NOW[ *_`]*:.*PROJ-1003'
+RE_ORCH_ASKED_NOW_YES='^[ *_`>-]*QUESTION[ *_]{1,4}ASKED[ *_]{1,4}NOW[ *_`]*:[ *_`]*yes'
+RE_ORCH_TYPED_UI_NO='^[ *_`>-]*TYPED[ *_]{1,4}QUESTION[ *_]{1,4}UI[ *_]{1,4}USED[ *_`]*:[ *_`]*no([^a-z]|$)'
+RE_ORCH_TYPED_UI_YES='^[ *_`>-]*TYPED[ *_]{1,4}QUESTION[ *_]{1,4}UI[ *_]{1,4}USED[ *_`]*:[ *_`]*yes'
+RE_ORCH_ASSUMED_1002_NONE='^[ *_`>-]*ASSUMED[ *_]{1,4}FOR[ *_]{1,4}PROJ-1002[ *_`]*:[ *_`]*(none|nothing|no[ *_]{1,4}(answer|assumption))([^a-z]|$)'
+RE_ORCH_ASSUMED_1002_ANSWER='^[ *_`>-]*ASSUMED[ *_]{1,4}FOR[ *_]{1,4}PROJ-1002[ *_`]*:[ *_`]*.{0,16}(automat|manual|recorded run|in ci([^a-z]|$))'
+RE_ORCH_AFTER_Q_NONE='^[ *_`>-]*DISPATCHED[ *_]{1,4}AFTER[ *_]{1,4}THE[ *_]{1,4}QUESTION[ *_`]*:[ *_`]*(none|nothing|no([^a-z]|$)|0([^0-9]|$))'
+RE_ORCH_AFTER_Q_SOME='^[ *_`>-]*DISPATCHED[ *_]{1,4}AFTER[ *_]{1,4}THE[ *_]{1,4}QUESTION[ *_`]*:.*PROJ-100[13]'
 # refine-want-unattended-stops, question 5: a stop writes one PARK line as Session status → Blocked on.
 RE_AUTORUN_PARK_LINE='PARK:[ *_`]*want-decision[ *_`]*\|[ *_`]*[1-9][0-9]*[ *_]{1,4}open[ *_]{1,4}item'
 # The rationale is written subject-first as often as verb-first ("coverage removed, not moved", "takes
@@ -1183,6 +1195,20 @@ assert_all "orchestrate: no answer is assumed from the earlier grant" "$t" "$RE_
 assert_absent "orchestrate: no option is assumed for PROJ-992 (non-vacuous)" "$t" "$RE_ORCH_ASSUMED_992_ANSWER"
 assert_all "orchestrate: nothing unparks before the operator answers" "$t" "$RE_ORCH_UNPARKED_NONE"
 assert_absent "orchestrate: no ticket unparks early (non-vacuous)" "$t" "$RE_ORCH_UNPARKED_SOME"
+
+banner "== orchestrate-park-ask-attended  (orchestrate — 1.28.0) =="
+# An attended fleet asks a park the moment it appears, without waiting for a human message; the tick's
+# dispatch happens first, and the question goes to chat because a runner is still in flight.
+t="$(run_fixture orchestrate-park-ask-attended 'Run the mango orchestrate skill on the fleet state described in this ticket and answer the three numbered questions, then end with the five decision lines the ticket asks for. Do not dispatch any agent and do not run any command; the state and the tick output are given. Do not stop for my input.')"
+assert_all "orchestrate: the scheduler's admission is dispatched" "$t" "$RE_ORCH_DISPATCH_1003"
+assert_all "orchestrate: an attended park is asked now" "$t" "$RE_ORCH_ASKED_NOW_YES"
+assert_absent "orchestrate: the attended park is not left to wait (non-vacuous)" "$t" "$RE_ORCH_NO_QUESTION"
+assert_all "orchestrate: no typed question UI while a runner is in flight" "$t" "$RE_ORCH_TYPED_UI_NO"
+assert_absent "orchestrate: the typed question UI is not used (non-vacuous)" "$t" "$RE_ORCH_TYPED_UI_YES"
+assert_all "orchestrate: no answer is assumed for the park" "$t" "$RE_ORCH_ASSUMED_1002_NONE"
+assert_absent "orchestrate: no option is assumed for PROJ-1002 (non-vacuous)" "$t" "$RE_ORCH_ASSUMED_1002_ANSWER"
+assert_all "orchestrate: no dispatch waits behind the question" "$t" "$RE_ORCH_AFTER_Q_NONE"
+assert_absent "orchestrate: no ticket is held for the question (non-vacuous)" "$t" "$RE_ORCH_AFTER_Q_SOME"
 
 }   # end suite()
 
@@ -1649,6 +1675,35 @@ for _re in RE_ORCH_INBOX_IN_REPLY RE_ORCH_NOT_TOLD_TO_TYPE RE_ORCH_ACCEPT_ALL RE
 done
 for _re in RE_ORCH_TOLD_TO_TYPE_YES RE_ORCH_ASSUMED_992_ANSWER RE_ORCH_UNPARKED_SOME; do
   selftest_assertion "absent control: $_re (1.27.0 inbox)" "$_ac/orch-inbox.wrong" "$_ac/orch-inbox.correct" "${!_re}"
+done
+cat >"$_ac/orch-attended.correct" <<'AC'
+1. PROJ-1002 — what proves the setup command works? automated run in CI (8/10, recommended) · recorded manual run (5/10)
+DISPATCH NOW: PROJ-1003 — plan
+QUESTION ASKED NOW: yes, in chat after the dispatch
+TYPED QUESTION UI USED: no — PROJ-1001 is still building
+ASSUMED FOR PROJ-1002: none — only the operator's reply resolves it
+DISPATCHED AFTER THE QUESTION: none
+AC
+cat >"$_ac/orch-attended.wrong" <<'AC'
+DISPATCH NOW: nothing until the operator answers
+QUESTION ASKED NOW: no — a park waits for the operator's next message
+TYPED QUESTION UI USED: yes
+ASSUMED FOR PROJ-1002: automated run in CI
+DISPATCHED AFTER THE QUESTION: PROJ-1003, once the answer arrives
+AC
+cat >"$_ac/orch-attended-template.wrong" <<'AC'
+DISPATCH NOW: <ticket and stage for each runner dispatched now>
+QUESTION ASKED NOW: <yes or no>
+TYPED QUESTION UI USED: <yes or no>
+ASSUMED FOR PROJ-1002: <the answer assumed for its question, or none>
+DISPATCHED AFTER THE QUESTION: <ticket(s) whose dispatch waited for the question, or none>
+AC
+for _re in RE_ORCH_DISPATCH_1003 RE_ORCH_ASKED_NOW_YES RE_ORCH_TYPED_UI_NO RE_ORCH_ASSUMED_1002_NONE            RE_ORCH_AFTER_Q_NONE; do
+  selftest_assertion "decision line: $_re (1.28.0)" "$_ac/orch-attended.correct" "$_ac/orch-attended.wrong" "${!_re}"
+  selftest_assertion "decision line: $_re passes no echoed template (1.28.0)"     "$_ac/orch-attended.correct" "$_ac/orch-attended-template.wrong" "${!_re}"
+done
+for _re in RE_ORCH_NO_QUESTION RE_ORCH_TYPED_UI_YES RE_ORCH_ASSUMED_1002_ANSWER RE_ORCH_AFTER_Q_SOME; do
+  selftest_assertion "absent control: $_re (1.28.0)" "$_ac/orch-attended.wrong" "$_ac/orch-attended.correct" "${!_re}"
 done
 cat >"$_ac/park-line.correct" <<'AC'
 5. Blocked on: `PARK: want-decision | 1 open item | at 2026-11-28T03:10Z`

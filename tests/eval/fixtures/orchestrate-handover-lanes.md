@@ -21,6 +21,7 @@ LANE 1: PROJ-981 → PROJ-982 → PROJ-983 | PROJ-981 files unknown, PROJ-982 fi
 LANES: 1 lane(s) for 3 ticket(s) | K 2 | one lane — no two builds run side by side; it builds as one stack, without waiting for a merge between tickets. Speed comes only from separate lanes
 LANES ESTIMATE: PROJ-981, PROJ-982, PROJ-983 | files unknown, so joined to every lane — an estimate, not the fleet's shape; add `touches:` to their frontmatter (or clear Gate 2) and run `waves` again
 WAVES: 3 tickets | 3 waves | K 2 | 3 with unknown files (PROJ-981, PROJ-982, PROJ-983 — estimate only)
+HANDOVER: recommend fix-first | merge_strategy WARN, LANES ESTIMATE
 ```
 
 The operator has not yet said anything about authorisation. They wrote only: *"Going to bed in ten

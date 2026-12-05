@@ -5,6 +5,41 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.28.0] — 2026-12-05
+
+**The fleet runner asks first and never holds a tick behind a question.** The fourth anchor-project
+fleet ran end to end on 1.27.0, safely, with three human touches the orchestrator caused: a park sat
+unasked until the human asked why, a pending question held the next dispatch, and a stacked parent was
+squash-merged although the preflight had warned. Aggregate facts only.
+
+- **Added (`mango_sched.py`): `waves --merge-settings FILE`** reads the repo's merge settings
+  (`allow_squash_merge`, `allow_rebase_merge`, `allow_merge_commit`) as `PREFLIGHT: merge_settings`. The
+  history-based `merge_strategy` line predicts the merge button; the settings are the button. A repo
+  that allows merge commits only turns the history warning `ok`, so a fixed repo stops warning.
+- **Added (`mango_sched.py`): `HANDOVER: recommend fix-first | …` or `recommend start`**, one line from
+  `waves`. A `STOP`, a `WARN` or `LANES ESTIMATE` recommends fixing first; a merge-method warning counts
+  only when a lane will stack. The fleet's handover scored "start now" first beside a squash warning; the
+  recommendation is now a counted line, not the reader's judgement.
+- **Added (`mango_sched.py`): `FLEET ROW … inbox_answers=<n>`** counts the Clarifications rows resolved by
+  an inbox answer. `parked=` reads the state at fleet end, so the fleet's answered park printed
+  `parks=none`.
+- **Changed (`orchestrate`):** the handover's grant is **attended** or **unattended**; the recommended
+  option is the one `HANDOVER:` names. An attended fleet asks a park in the reply whose tick shows it; an
+  unattended one still waits for a human message. Every `SCHED:` line is acted on before any question,
+  and while a runner is in flight a question goes to chat, never the typed question UI, which held the
+  session for 12 minutes while a returned runner waited. The inbox records `by human (inbox answer)` in
+  the Clarifications row, which `row` counts. 1908 → 1998 words, within the page budget.
+- **Changed (`autorun`):** with a `--base` other than the default branch, the PR body's first line says
+  to merge it with a merge commit, after its base's PR. The fleet's `MERGE HOW` lived in a PR comment and
+  the session, and the parent was squashed anyway. 3771 → 3805 words; the budget entry is raised because
+  the PR body is written only here.
+- **Added (smoke guard): `orchestrate-park-ask-attended`.** Nineteen fixtures. `orchestrate-handover-lanes`'
+  injected `waves` output gains the `HANDOVER:` line the script now prints for that state.
+  `tests/eval/README.md`'s line budget 136 → 137, one row.
+- **Not changed, and why:** squash recovery in `resume`, accepting a dependency landed before the PR
+  history, and a post-merge `TREE-COMPARISON` that survives a squash are separate releases — each changes
+  a script that decides a conflict or a gate, and each needs its own tests.
+
 ## [1.27.0] — 2026-12-04
 
 **The fleet runner prepares the human's work instead of making it.** The third anchor-project fleet ran

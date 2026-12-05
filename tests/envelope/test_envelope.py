@@ -2994,13 +2994,105 @@ class TestSchedHumanLoad(unittest.TestCase):
                           "--runners", "4", prs=prs)
         self.assertEqual(code, 0, out)
         self.assertEqual(out.strip(), "FLEET ROW: tickets=3 pr=1 parked=2 failed=0 minutes=125 runners=4 "
-                                      "runner_tokens=unmeasured parks=gate-red:1,want-decision:1 deferred_blocks=1")
+                                      "runner_tokens=unmeasured parks=gate-red:1,want-decision:1 deferred_blocks=1 "
+                                      "inbox_answers=0")
         self.assertNotIn("PROJ-", out, "counts only, never a key")
         out, code = r.run("row", "--started", "about an hour ago", prs=prs)
         self.assertEqual(code, 2, out)
         self.assertNotIn("FLEET ROW: tickets=", out, "an unreadable start refuses the row; it is never estimated")
         out, code = r.run("row", prs=prs)
         self.assertEqual(code, 1, "no --started is a usage error")
+
+
+class TestSchedAskFirst(unittest.TestCase):
+    """1.28.0 — the handover's recommendation is a counted line, the repo's merge button is read before the
+    human leaves, and a park answered mid-fleet still shows in FLEET ROW."""
+
+    ALL_ON = {"allow_squash_merge": True, "allow_rebase_merge": False, "allow_merge_commit": True}
+    MERGE_ONLY = {"allow_squash_merge": False, "allow_rebase_merge": False, "allow_merge_commit": True}
+
+    def ready(self, deps):
+        r = SchedRepo(self, deps, harness={**SCHED_HARNESS, "orchestrate": {**SCHED_HARNESS["orchestrate"],
+                                                                          "worktree_setup": "true"}})
+        Path(r.dir, ".gitignore").write_text(".worktrees/\n", encoding="utf-8")
+        return r
+
+    def settings(self, r, value):
+        p = Path(r.dir, ".git", "merge.json")
+        p.write_text(value if isinstance(value, str) else json.dumps(value), encoding="utf-8")
+        return ["--merge-settings", str(p)]
+
+    def handover(self, out):
+        lines = [ln for ln in out.splitlines() if ln.startswith("HANDOVER:")]
+        self.assertEqual(len(lines), 1, out)
+        return lines[0]
+
+    def test_a_squash_button_on_a_stacking_fleet_recommends_fixing_first(self):
+        r = self.ready({"PROJ-1": [], "PROJ-2": ["PROJ-1"]})
+        for k, f in (("PROJ-1", "src/a.py"), ("PROJ-2", "src/b.py")):
+            r.plan_doc(k, [f"`{f}`"])
+        out, code = r.run("waves", *self.settings(r, self.ALL_ON))
+        self.assertEqual(code, 0, out)
+        self.assertIn("PREFLIGHT: merge_settings | WARN | squash merge allowed", out)
+        self.assertIn("PREFLIGHT: merge_strategy | WARN", out, "the history line is still printed")
+        self.assertEqual(self.handover(out),
+                         "HANDOVER: recommend fix-first | merge_strategy WARN, merge_settings WARN")
+
+    def test_merge_commits_only_clears_the_history_warning_and_recommends_start(self):
+        r = self.ready({"PROJ-1": [], "PROJ-2": ["PROJ-1"]})
+        for k, f in (("PROJ-1", "src/a.py"), ("PROJ-2", "src/b.py")):
+            r.plan_doc(k, [f"`{f}`"])
+        out, _ = r.run("waves", *self.settings(r, self.MERGE_ONLY))
+        self.assertIn("PREFLIGHT: merge_settings | ok | merge commits only", out)
+        self.assertIn("PREFLIGHT: merge_strategy | ok | squash-or-rebase", out)
+        self.assertIn("history only", out)
+        self.assertEqual(self.handover(out), "HANDOVER: recommend start | no preflight warning on a stacking fleet")
+
+    def test_without_settings_the_history_warning_still_recommends_fixing_a_stacking_fleet(self):
+        r = self.ready({"PROJ-1": [], "PROJ-2": ["PROJ-1"]})
+        for k, f in (("PROJ-1", "src/a.py"), ("PROJ-2", "src/b.py")):
+            r.plan_doc(k, [f"`{f}`"])
+        out, _ = r.run("waves")
+        self.assertNotIn("merge_settings", out, "no settings fetched → no settings line invented")
+        self.assertEqual(self.handover(out), "HANDOVER: recommend fix-first | merge_strategy WARN")
+
+    def test_a_merge_warning_on_an_unstacked_fleet_does_not_hold_the_start(self):
+        r = self.ready({"PROJ-1": [], "PROJ-2": []})
+        for k, f in (("PROJ-1", "src/a.py"), ("PROJ-2", "src/b.py")):
+            r.plan_doc(k, [f"`{f}`"])
+        out, _ = r.run("waves", *self.settings(r, self.ALL_ON))
+        self.assertIn("PREFLIGHT: merge_settings | WARN", out, "the warning is printed even when it holds nothing")
+        self.assertEqual(self.handover(out), "HANDOVER: recommend start | no preflight warning")
+
+    def test_other_warnings_and_an_estimate_still_recommend_fixing_first(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        out, _ = r.run("waves", *self.settings(r, self.MERGE_ONLY))
+        self.assertEqual(self.handover(out), "HANDOVER: recommend fix-first | worktree_dir STOP, "
+                                             "worktree_setup WARN, LANES ESTIMATE")
+
+    def test_unreadable_or_merge_commit_less_settings_warn(self):
+        r = self.ready({"PROJ-1": [], "PROJ-2": ["PROJ-1"]})
+        out, _ = r.run("waves", *self.settings(r, "not json"))
+        self.assertIn("PREFLIGHT: merge_settings | WARN | not readable", out)
+        out, _ = r.run("waves", *self.settings(r, {"allow_squash_merge": "yes", "allow_rebase_merge": False,
+                                                   "allow_merge_commit": True}))
+        self.assertIn("PREFLIGHT: merge_settings | WARN | not readable", out, "a non-boolean is never read as true")
+        out, _ = r.run("waves", *self.settings(r, {**self.MERGE_ONLY, "allow_merge_commit": False}))
+        self.assertIn("PREFLIGHT: merge_settings | WARN | merge commits are turned off", out)
+        self.assertIn("HANDOVER: recommend fix-first", out)
+
+    def test_fleet_row_counts_inbox_answers_in_clarifications_only(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        clar = ("\n## Clarifications\n\n- W1 — what proves it? → sequence + run, by human (inbox answer)\n"
+                "- W2 — keep it? → yes, by human (inbox answer — accepted the recommendation)\n"
+                "- S1 — self-resolved (rulebook §2)\n\n## Decision log\n\n"
+                "| W1 | sequence + run | by human (inbox answer) |\n")
+        r.plan_doc("PROJ-1", ["a.py"], extra=clar)
+        r.plan_doc("PROJ-2", ["b.py"])
+        out, code = r.run("row", "--started", "2026-11-28T01:00:00Z", "--now", "2026-11-28T02:00:00Z", prs=[])
+        self.assertEqual(code, 0, out)
+        self.assertIn("parked=0 ", out, "the park is over at fleet end")
+        self.assertTrue(out.strip().endswith("inbox_answers=2"), out)
 
 
 class TestSchedSafetyProperty(unittest.TestCase):
