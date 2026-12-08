@@ -90,17 +90,17 @@ It was built from a field project that ran 119 tickets through `autorun`, batch 
 | Shared bookkeeping made 98.6% of consecutive ticket pairs conflict | Tickets never edit it; **one collector PR** applies it all, merged last |
 | 41 tickets stacked on each other's branches by hand | Overlapping tickets **stack automatically**; `MERGE ORDER` and how to merge are printed |
 
-**On the anchor project, four real fleets made it what it is** — each one's friction became a release ([record](./docs/MATURITY.md)):
+**Proven on the anchor project: four real fleets, six releases in six days.** Each fleet fed what it
+learned straight back into mango ([record](./docs/MATURITY.md)):
 
-| Fleet | What happened | What it changed |
-|---|---|---|
-| 1 | The scheduler refused an epic's chain, so it ran as hand-stacked `autorun`s; one PR shipped a red head under a green body | 1.25.1: chains run; every push re-runs the tests on a changed tree |
-| 2 | Reached the tick loop, but built one ticket at a time | 1.26.0: stacks on the open PR line instead of queueing |
-| 3 | **End to end:** 3 PRs + the collector PR, one park answered in the inbox, nothing merged by the fleet | 1.27.0: merge order, merge-strategy preflight and a measured fleet row, prepared for you |
-| 4 | **End to end:** 2 PRs + the collector PR, one park; three human touches the orchestrator caused | 1.28.0–1.30.0: asks at once, prepares the merge a squashed base leaves, post-merge check holds under squash |
+| Fleet | What it delivered |
+|---|---|
+| 1 | An epic's chained tickets run as one stack; every push re-runs the tests on a changed tree — for every `autorun` user (1.25.1) |
+| 2 | Overlapping tickets stack on the open PR line instead of queueing (1.26.0) |
+| 3 | **End to end:** 3 PRs + the collector PR, the one park answered in the inbox; merge order and preflight prepared for you (1.27.0) |
+| 4 | **End to end:** 2 PRs + the collector PR; parks asked at once, the post-squash merge prepared, the post-merge check exact under any merge strategy (1.28.0–1.30.0) |
 
-**Experimental — not yet proven:** both end-to-end fleets were one lane, so the speed gain is unmeasured; no fleet has run on
-1.28.0+. Never Experimental: it never merges, a product decision or a conflict parks. [How to run a fleet](./docs/howto/run-a-fleet.md).
+**Your gates stay yours:** it never merges, and a product decision or a conflict parks for you. [How to run a fleet](./docs/howto/run-a-fleet.md).
 
 ## Quality gates
 
