@@ -72,7 +72,7 @@ Eleven behaviours are **Experimental** today:
   `not run` is never zero findings, reviewers never see the brief or the author's conversation, and
   nothing is written or fixed without the user's yes.
 - **the fleet runner (`orchestrate`, `ticket-runner`).** Experimental: the scheduling rules (caps,
-  stacking, the change-list read), the inbox and the collector. Two real fleets ran; their speed is untested.
+  stacking, the change-list read), the inbox and the collector. Four real fleets ran; their speed is untested.
   **Not Experimental**: it never merges, a want-decision parks and is never assumed, a conflict parks and
   is never resolved, and every ticket's gates close inside its own `autorun`.
 
