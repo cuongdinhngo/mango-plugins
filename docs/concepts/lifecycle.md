@@ -55,7 +55,7 @@ shipped file depends on one host variable.
 
 Run the whole thing with `/mango:solve`, or invoke a phase directly. mango stops and waits at every ✋
 gate. For an **unattended** run, `/mango:autorun <KEY>` runs the same phases and closes each gate from
-the artifacts they emit, stopping at the PR — the merge stays a human; `/mango:orchestrate` does it for a batch. The lifecycle is:
+the artifacts they emit, stopping at the PR — the merge stays a human; `/mango:orchestrate` runs a batch that way and never merges either. The lifecycle is:
 
 ```
 refine → analysis → design → execute → review → finalize                       (ticket path)

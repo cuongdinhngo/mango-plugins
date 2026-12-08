@@ -35,8 +35,9 @@ proxy — with one part of the condition set now settled and removed: the forced
 was measured inert across three runs and is retired. Its safety boundaries are not Experimental — no gate is removed, the review seat is never degraded
 away, and there is no auto-merge.
 
-The **fleet runner** (`/mango:orchestrate`, 1.25.0) is marked **Experimental** and **no real fleet has yet run
-end to end**. What exists: the scheduler's unit and property tests, a smoke fixture, and a manual run of
+The **fleet runner** (`/mango:orchestrate`, 1.25.0) is marked **Experimental**: **four real fleets have run on the
+anchor project, the third and fourth end to end**, but both of those were a single lane, so its speed is
+unmeasured. What exists: the scheduler's unit and property tests, seven smoke fixtures, and a manual run of
 two tickets on the golden e2e sample, where the first run found three defects and the second opened both
 PRs and the collector PR with nothing parked and nothing merged (`CHANGELOG.md`, 1.25.0). Its first
 real-project attempt never reached the scheduler's tick loop; 1.25.1 fixes the refusal that stopped it.
@@ -47,7 +48,7 @@ the human work it needed. The fourth ran end to end on 1.27.0 — two PRs and th
 nothing merged by the fleet — again one lane; 1.28.0 cuts the three human touches it caused, and 1.29.0
 prepares the merge a squash-merged stack base leaves behind and asks about a dependency that predates the
 PR history; 1.30.0 stops its post-merge `TREE-COMPARISON` reading BROKEN on a correct squash-merged run.
-No fleet has run on any of these yet. Its safety
+No fleet has run on 1.28.0 or later yet. Its safety
 boundaries are not Experimental — it never merges, a want-decision parks, a conflict parks.
 
 The **counted-line checker** (`scripts/check_lines.py`, 1.13.0): that the harness
