@@ -33,14 +33,18 @@
    ```
    /mango:orchestrate PROJ-21 PROJ-22 PROJ-23 PROJ-24
    ```
-   Give the one authorisation it asks for: push each ticket's own branch, open each ticket's PR, push
-   one bookkeeping branch and open its PR. Leave the session open.
-7. **In the morning, answer the inbox**, then merge in the printed `MERGE ORDER`:
+   Answer its one handover question. It quotes the `LANES:` and non-ok `PREFLIGHT:` lines and recommends
+   fixing first or starting. The grant covers pushing each ticket's own branch, opening each ticket's PR,
+   and one bookkeeping branch and PR. Choose **attended** if you will watch (a park is asked at once) or
+   **unattended** (parks wait for the inbox). Leave the session open.
+7. **In the morning, answer the inbox**, then merge in the printed `MERGE ORDER`. Merge a stacked PR
+   with a **merge commit**, never squash — its PR body's first line says so:
    ```
    /mango:orchestrate inbox PROJ-21 PROJ-22 PROJ-23 PROJ-24
    ```
 8. **After merging, resume.** It re-checks the open PRs against the new default branch, removes clean
-   worktrees, and starts the tickets that were waiting on what you merged:
+   worktrees, and starts the tickets that were waiting on what you merged. If a stack base was squashed
+   anyway, it prepares the child's merge, tests it, and asks before pushing:
    ```
    /mango:orchestrate resume PROJ-21 PROJ-22 PROJ-23 PROJ-24
    ```
@@ -54,6 +58,8 @@ reason in `INBOX:`.
 |---|---|
 | `REFUSED — … no depends_on` | Add the key (step 1); `[]` is fine. |
 | `REFUSED — … not in --tickets` | Add that dependency to the batch, or merge it first (step 1). |
+| The refusal lists candidate commits for a dependency | It landed without a PR: confirm the right commit when asked. |
+| `PREFLIGHT: merge_settings \| WARN` | The merge button can squash a stacked PR: allow merge commits only, or merge every stacked PR with a merge commit (step 7). |
 | `PREFLIGHT: worktree_dir \| STOP` | Ignore the folder or move it outside the repo (step 2). |
 | Stacked PRs show no CI checks | Your CI runs only on PRs to the default branch; widen its trigger to every base. |
 | Every ticket shows `WAIT \| own change list unknown` | The design's change list has a row with no file path. Name the files in the `File/area` column. |
