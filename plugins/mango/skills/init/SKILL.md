@@ -43,6 +43,25 @@ produce grounded, project-specific output instead of generic noise.
    and `design_doc_path` (`DESIGN.md`). Each is a path **inside this project repo**; none may point at a
    mango directory. The files themselves are created on first write — `init` writes the **keys**, and
    `doctor` reports which files do not yet exist.
+
+   **3a. Code graph companion — ask exactly one question, never install.** `code_graph` already set →
+   keep it and do not ask. Otherwise detect, read-only: the `code-atlas` command is on `PATH`
+   (`command -v code-atlas`), and this session exposes a code-atlas MCP tool (e.g. `get_index_status`).
+   - **Both present** → write `"code_graph": { "provider": "code-atlas", "mode": "recommended" }`, then
+     call `get_index_status`. No index, or a stale one → **suggest** `build_or_update_index`; never run
+     it.
+   - **Either missing** → print the install commands, then ask **one** question: *"Use code-atlas as
+     mango's code graph?"* Yes → write `"mode": "recommended"` (`doctor` warns until it is installed).
+     No → write `"mode": "off"`. Never write the key silently, and never run an install command.
+
+     ```
+     uv tool install git+https://github.com/cuongdinhngo/code-atlas.git@<tag>   # or: pipx install git+…@<tag>
+     claude plugin marketplace add cuongdinhngo/code-atlas#<tag>
+     claude plugin install code-atlas@code-atlas
+     ```
+
+     `<tag>` = the latest release at `https://github.com/cuongdinhngo/code-atlas/releases`. The tool
+     and the plugin take the **same** tag; then restart the host.
 4. **Resolve the config-file commit policy — ask the user.** `.harness.json` sits at the repo root,
    so honouring "don't commit it" must not be left to manual vigilance on every `git add`. After
    writing the file, **ask** whether `.harness.json` should be **committed** (shared team config) or

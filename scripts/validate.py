@@ -3760,6 +3760,37 @@ def validate_delegation_agents():
           "delegation: doctor must warn per glob in high_stakes_paths / serial_classes that matches no file")
 
 
+def validate_code_graph_companion():
+    """CA-1: init asks once and never installs; doctor warns, never fails; the example declares the key."""
+    plugin = ROOT / "plugins" / "mango"
+    data = load_json(plugin / "config" / "harness.example.json")
+    if isinstance(data, dict):
+        check(data.get("code_graph") == {"provider": "code-atlas", "mode": "recommended"} and "//code_graph" in data,
+              "code-graph: harness.example.json must declare code_graph {provider: code-atlas, mode: recommended} with a // note")
+    init = skill_text("init")
+    step = re.search(r"\*\*3a\. Code graph companion[^\n]*\n(.*?)(?=\n\d+\. \*\*)", init, re.S)
+    body = step.group(0) if step else ""
+    check(step is not None, "code-graph: init must carry step 3a (code graph companion)")
+    check("ask **one** question" in body and "never install" in body and "never run an install command" in body,
+          "code-graph: init must ask exactly one question and never install code-atlas")
+    check('"mode": "off"' in body and "never write the key silently" in body.lower(),
+          "code-graph: init must write mode off on a no, and never write the key silently")
+    check("already set" in body and "do not ask" in body,
+          "code-graph: init must keep an existing code_graph key without asking")
+    check("same** tag" in body,
+          "code-graph: init must tell the user to install the tool and the plugin at the same tag")
+    doctor = skill_text("doctor")
+    chk = re.search(r"\*\*Code graph companion[^\n]*\n(.*?)(?=\n\d+[a-z]?\. |\n## |\Z)", doctor, re.S)
+    dbody = chk.group(0) if chk else ""
+    check(chk is not None and "never blocks" in dbody and "Never emit a ❌" in dbody,
+          "code-graph: doctor's code graph check must warn only - never block, never fail")
+    check(all(s in dbody for s in ("**Absent**", '"off"', '"recommended"', "get_index_status", "never run it")),
+          "code-graph: doctor must cover absent / off / recommended and only suggest build_or_update_index")
+    req = re.search(r"\*\*Required keys present\.\*\*(.*?)\n\d", doctor, re.S)
+    check(req is not None and "code_graph" not in req.group(1),
+          "code-graph: doctor must not list code_graph among its required keys")
+
+
 def validate_maturity_count():
     """v1.17.1 — the stated number of Experimental behaviours must equal the bullets listed under it, in
     principles/maturity.md and in the plugin README. The count once said four above five bullets
@@ -3979,6 +4010,7 @@ def main():
     validate_delegation_agents()
     validate_spec_reviewer()
     validate_maturity_count()
+    validate_code_graph_companion()
     validate_orchestrate()
     validate_doc_consistency()
 
