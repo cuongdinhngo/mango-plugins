@@ -184,6 +184,12 @@ count, and the requirements matrix.
    (reading many files to pull facts) to the Haiku `extractor` worker, more so when
    `config.cost_tier` is `economy`. Run grep/test/lint via the Bash tool directly — never spawn a
    model for a one-line shell command.
+
+   **Code graph first, when there is one.** `config.code_graph.mode` is `"recommended"` and
+   `get_index_status` (code-atlas MCP) reports a present, non-stale index → call `find_callers` or
+   `impact` on each symbol the ticket or the cause names before any grep, and cite each answer like a
+   grep: tool, symbol, `path:line` results, verbatim. Otherwise write `code graph: not available —
+   <reason>` once and proceed. Never blocks; never run `build_or_update_index`.
 9. **Baseline capture — run the verification command once on the untouched checkout
    (detect-not-assume).** Before any change, run `config.test_command` (and any declared lint) **once
    on the untouched checkout** and record the result as a counted artifact:

@@ -5,6 +5,60 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.33.0] — 2026-12-12
+
+**`analysis`, `design`, the `explorer` and the challenger ask the code graph first when one is
+configured and indexed, and say `code graph: not available` once when it is not. `init` proposes
+high-stakes paths only from a cited observation.** code-atlas's own benchmark found an agent does not
+reach for an index unprompted: five control-flow questions on a 23k-file tree made no index call. A
+directive in the phase does not depend on the agent remembering.
+
+- **Added (`analysis` step 8, CA-2):** the graph is used when `code_graph.mode` is `"recommended"` and
+  `get_index_status` reports a present, non-stale index.
+  - Before any grep, `analysis` calls `find_callers` or `impact` on each symbol the ticket or the
+    cause names.
+  - Each answer is cited like a grep: tool, symbol, `path:line`, verbatim.
+  - Without a graph, it writes `code graph: not available — <reason>` once and continues as before.
+  - It never blocks and never builds the index.
+- **Added (`design`, CA-2):** a traced type-2 `HANDLE` may be answered with `explain_path` or
+  `find_callers`; the call and its returned output count as the command and its output.
+- **Added (`explorer`):** asks `find_callers` / `impact` before grep when a code-atlas tool is there.
+- **Added (`challenger` method step 5, CA-3):** for each symbol whose signature or contract the diff
+  changes, the challenger finds its callers outside the diff, using `find_callers` or else grep. A
+  caller the diff did not update is `not met` or `can't tell`, with that caller's `path:line`.
+  - The challenger queries the graph itself instead of being handed a list. The graph's answer is
+    machine output, not authored context, so the challenger stays ticket-blind and `review` builds no
+    new payload.
+  - `verify_refs` on the working doc was **not** added: it would put the working doc in front of the
+    challenger.
+- **Added (`init` step 1, HSP-2):** a high-stakes candidate glob is listed only with a cited
+  observation, and each is marked `UNVERIFIED`. The observation is one of:
+  - a tracked migrations directory;
+  - a path the rule book names for auth, access control or data access;
+  - with a graph, the module of a symbol in those areas.
+
+  `init` asks one question and writes only the globs the user confirms; a no writes `[]`. An existing
+  key is kept, and no observation means no candidate.
+- **Budgets raised (`docs/budgets.json`):** `analysis` 3620 → 3684 words, `design` 3186 → 3212,
+  `challenger` 1011 (from 948), `explorer` 242 → 259. ECO-0's first limit says each skill that uses
+  code-atlas carries its own not-available directive, so the text cannot move to a shared page.
+  `maturity.md` 1089 → 1088.
+- **Verified, and how.**
+  - `validate.py` OK. New checks guard each directive's parts. Four mutations were tested (the analysis
+    not-available line, the challenger's grep fallback, init's no-observation rule, design's
+    `explain_path`), and each turned it red.
+  - **HSP-2 on real data:** headless `init` runs of this branch on throwaway worktrees of two real
+    projects, MCP hidden.
+    1. A project with a migrations folder: one candidate, `supabase/migrations/**` `UNVERIFIED`,
+       citing both the `git ls-files` line and the rule-book line. It declined to propose an auth
+       folder the rule book did not name.
+    2. A project without one: one candidate, cited to its rule book's line on stored credentials,
+       and no migrations candidate.
+
+    Both runs cost $0.40–0.45 and left the projects unchanged.
+  - **CA-2 and CA-3 have not run on real data:** neither anchor project has a code-atlas index yet.
+    They stay **Experimental** under the code-graph companion entry, and no fixture was written.
+
 ## [1.32.0] — 2026-12-12
 
 **A `--no-reviewer` waiver over a path in `high_stakes_paths` now holds only under a second flag,

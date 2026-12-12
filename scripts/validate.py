@@ -3787,6 +3787,37 @@ def validate_high_stakes_waiver():
           "high-stakes waiver: run_contract.py disclosure-seed must compute the match with high_stakes.py and write line 1c")
 
 
+def validate_code_graph_in_lifecycle():
+    """CA-2, CA-3, HSP-2: each using skill carries its own graph directive and its own not-available line."""
+    plugin = ROOT / "plugins" / "mango"
+    analysis = skill_text("analysis")
+    m = re.search(r"\*\*Code graph first, when there is one\.\*\*(.*?)(?=\n\d+\. \*\*)", analysis, re.S)
+    check(m is not None, "code-graph lifecycle: analysis step 8 must carry 'Code graph first, when there is one'")
+    body = " ".join(m.group(1).split()) if m else ""
+    for needle in ('"recommended"', "get_index_status", "find_callers", "`path:line`",
+                   "code graph: not available", "Never blocks", "never run `build_or_update_index`"):
+        check(needle in body, f"code-graph lifecycle: analysis's code-graph paragraph must name '{needle}'")
+    design = skill_text("design")
+    check("explain_path" in design and "the call and its returned" in design,
+          "code-graph lifecycle: design must accept a graph call and its returned output as a traced HANDLE")
+    challenger = (plugin / "agents" / "challenger.md").read_text(encoding="utf-8")
+    m = re.search(r"\*\*Callers outside the diff\.\*\*(.*?)(?=\n\n|\n## )", challenger, re.S)
+    check(m is not None, "code-graph lifecycle: challenger must carry the 'Callers outside the diff' step")
+    body = " ".join(m.group(1).split()) if m else ""
+    for needle in ("**outside** the diff", "find_callers", "not authored context", "otherwise grep",
+                   "**not met** or **can't tell**", "`path:line`", "code graph: not available"):
+        check(needle in body, f"code-graph lifecycle: challenger's callers step must name '{needle}'")
+    explorer = (plugin / "agents" / "explorer.md").read_text(encoding="utf-8")
+    check("find_callers" in explorer, "code-graph lifecycle: explorer must ask the graph before grep when it is there")
+    init = skill_text("init")
+    m = re.search(r"\*\*High-stakes path candidates — observed only\.\*\*(.*?)(?=\n\d+\. \*\*)", init, re.S)
+    check(m is not None, "high-stakes candidates: init step 1 must carry 'High-stakes path candidates — observed only'")
+    body = " ".join(m.group(1).split()) if m else ""
+    for needle in ("cited", "`UNVERIFIED`", "No observation", "no candidate", "**one** question",
+                   "only the globs the user confirms", '"high_stakes_paths": []', "already set", "ask nothing"):
+        check(needle in body, f"high-stakes candidates: init's candidate rule must name '{needle}'")
+
+
 def validate_code_graph_companion():
     """CA-1: init asks once and never installs; doctor warns, never fails; the example declares the key."""
     plugin = ROOT / "plugins" / "mango"
@@ -4041,6 +4072,7 @@ def main():
     validate_maturity_count()
     validate_code_graph_companion()
     validate_high_stakes_waiver()
+    validate_code_graph_in_lifecycle()
     validate_orchestrate()
     validate_doc_consistency()
 
