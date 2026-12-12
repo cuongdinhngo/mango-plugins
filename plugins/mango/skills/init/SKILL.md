@@ -60,8 +60,11 @@ produce grounded, project-specific output instead of generic noise.
      claude plugin install code-atlas@code-atlas
      ```
 
-     `<tag>` = the latest release at `https://github.com/cuongdinhngo/code-atlas/releases`. The tool
-     and the plugin take the **same** tag; then restart the host.
+     The tool and the plugin take the **same** tag; then restart the host. Command already on `PATH` →
+     print only the plugin lines, with `<tag>` = the installed tool's version as `uv tool list` or
+     `pipx list` reports it (`code-atlas` itself has no version flag: never run it to ask). Version
+     unknown, or tool absent → `<tag>` = the latest release at
+     `https://github.com/cuongdinhngo/code-atlas/releases`, and print all three lines.
 4. **Resolve the config-file commit policy — ask the user.** `.harness.json` sits at the repo root,
    so honouring "don't commit it" must not be left to manual vigilance on every `git add`. After
    writing the file, **ask** whether `.harness.json` should be **committed** (shared team config) or

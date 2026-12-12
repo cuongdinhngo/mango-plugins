@@ -3779,6 +3779,8 @@ def validate_code_graph_companion():
           "code-graph: init must keep an existing code_graph key without asking")
     check("same** tag" in body,
           "code-graph: init must tell the user to install the tool and the plugin at the same tag")
+    check("installed tool's version" in body and "never run it to ask" in body,
+          "code-graph: init must pin the plugin to the installed tool's version and never run code-atlas to ask it")
     doctor = skill_text("doctor")
     chk = re.search(r"\*\*Code graph companion[^\n]*\n(.*?)(?=\n\d+[a-z]?\. |\n## |\Z)", doctor, re.S)
     dbody = chk.group(0) if chk else ""
