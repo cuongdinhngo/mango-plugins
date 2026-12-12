@@ -3743,8 +3743,21 @@ def validate_delegation_agents():
     if isinstance(data, dict):
         check(data.get("high_stakes_paths") == [] and "//high_stakes_paths" in data,
               "delegation: harness.example.json must declare `high_stakes_paths` defaulting to [] with a // note")
-    check("high_stakes_paths" not in skill_text("doctor"),
-          "delegation: doctor must not require `high_stakes_paths` (it is optional)")
+    # doctor must REPORT high_stakes_paths (empty key, dead glob) and must NOT require it.
+    doctor = skill_text("doctor")
+    check("high_stakes_paths" in doctor,
+          "delegation: doctor must report `high_stakes_paths` (an empty key or a dead glob warns)")
+    required = re.search(r"\*\*Required keys present\.\*\*(.*?)\n\d", doctor, re.S)
+    check(required is not None and "high_stakes_paths" not in required.group(1),
+          "delegation: doctor must not list `high_stakes_paths` among its required keys")
+    globs = re.search(r"\*\*Project-declared path globs[^\n]*\n(.*?)(?=\n\d+[a-z]?\. |\n## |\Z)", doctor, re.S)
+    body = globs.group(1) if globs else ""
+    check(globs is not None and "never blocks" in globs.group(0) and "never emit a ❌" in body,
+          "delegation: doctor's path-glob check must warn only - never block, never fail")
+    check(re.search(r"absent or `\[\]`", body) is not None and "exactly **one** ⚠" in body,
+          "delegation: doctor must emit exactly one warning when `high_stakes_paths` is absent or []")
+    check("serial_classes" in body and "matches no file" in body,
+          "delegation: doctor must warn per glob in high_stakes_paths / serial_classes that matches no file")
 
 
 def validate_maturity_count():

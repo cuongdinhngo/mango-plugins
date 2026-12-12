@@ -36,7 +36,7 @@
   "pr_host": "REPLACE_ME (e.g. the host/command used to open a pull request)",
   "//lessons_path": "Where finalise writes each ticket's durable lesson; the learning loop recalls claims from it.",
   "lessons_path": "docs/LESSONS.md",
-  "//high_stakes_paths": "OPTIONAL array of globs the PROJECT declares high-stakes (default []). execute keeps implementation on the main loop (no implementer dispatch) when the approved change list touches a match; review ORs it with its existing high-stakes signals (security tag, auth / access control / data access / schema-migration per rulebook_path) when selecting reviewer-max. It only ever tightens — it never removes a built-in signal. doctor does not require it.",
+  "//high_stakes_paths": "OPTIONAL array of globs the PROJECT declares high-stakes (default []). execute keeps implementation on the main loop (no implementer dispatch) when the approved change list touches a match; review ORs it with its existing high-stakes signals (security tag, auth / access control / data access / schema-migration per rulebook_path) when selecting reviewer-max. It only ever tightens — it never removes a built-in signal. doctor does not require it; it warns when the key is empty or a glob matches no file.",
   "high_stakes_paths": [],
 
   "//== ADVANCED (safe to omit) ==": "",
