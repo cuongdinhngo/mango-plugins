@@ -162,7 +162,7 @@ Beyond what the [frontend track](./concepts/frontend-track.md) already checks (r
 | `reconcile.py` | 0 ok · 2 contract unparseable, or at t0 a condition already holding or could-not-run · 1 usage | **the `RECONCILE` line** — `BROKEN` and `could-not-run` are axes, and exit stays 0 at close/post-merge |
 | `run_contract.py` | 0 · 2 · 1 | exit code |
 | `budget.py` | always 0 (advisory) | its output |
-| new scripts | follow `check_lines.py` | exit code + axes |
+| `high_stakes.py`, new scripts | follow `check_lines.py` (for `high_stakes.py`, 2 = a changed path matches `high_stakes_paths`) | exit code + axes |
 
 A harness reports and never rewrites. A **clean review** (G4) requires: no Critical reviewer finding;
 `CHALLENGER VERDICT` with `m + g = n`; no unresolved layer-match `❌`; no design-conformance drift; every matrix

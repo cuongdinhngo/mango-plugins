@@ -33,6 +33,7 @@ operator pre-authorised at handover.
 ```
 /mango:autorun <KEY>                    # both review seats run (default)
 /mango:autorun <KEY> --no-reviewer      # the rule-book reviewer is waived; DISCLOSURE says so first
+/mango:autorun <KEY> --no-reviewer --accept-high-stakes   # ...even over a path in high_stakes_paths
 /mango:autorun <KEY> --no-challenger    # the ticket-blind challenger is waived; DISCLOSURE says so first
 ```
 
@@ -86,7 +87,8 @@ python3 <mango>/scripts/run_contract.py validate .mango/run-contract-<KEY>.txt -
   not run a command to get.
 - **Record BOTH review seats** in the contract's `reviewer` and `challenger` header fields, each
   exactly `on` or `off`. They are separate decisions and are recorded separately; a contract whose
-  either field is anything else does not parse.
+  either field is anything else does not parse. Record `high-stakes-override: yes` only when
+  `--accept-high-stakes` was passed with `--no-reviewer`; otherwise `no`.
 - **Record the resolved plugin version and path** (`plugin-version`, `plugin-path`). An in-session
   plugin update does not re-resolve the slash-command root, so an overnight run must be able to answer
   "which version did this?".
@@ -235,10 +237,9 @@ from `date -u +%Y-%m-%dT%H:%MZ` (PowerShell: `(Get-Date).ToUniversalTime().ToStr
 ## Step 3 — the two review-seat flags
 
 **Default: both seats run.** `--no-reviewer` waives the rule-book-grounded reviewer; `--no-challenger`
-waives the ticket-blind challenger. **They are separate decisions and neither implies the other** —
-the challenger is the *cheaper* seat (about 58k against the reviewer's ~108k per round), so one flag
-covering both would lose the cheap one along with the expensive one. Each is an argument rather than an
-improvised instruction, so the choice is recorded rather than remembered. Pass both through to
+waives the ticket-blind challenger. **They are separate decisions and neither implies the other.** Each is an argument rather than an
+improvised instruction, so the choice is recorded rather than remembered. Pass both, and
+`--accept-high-stakes`, through to
 `review` — `review` owns the single reviewer-dispatch decision and the single challenger-dispatch
 decision, and this skill adds no parallel one.
 

@@ -84,34 +84,40 @@ concluding "no changes"*. An empty range is a reason to look harder, never a no-
 1. **Run the reviewer agent — unless `--no-reviewer` was passed** — on the working-tree diff:
    `reviewer` or `reviewer-max` per the **Reviewer selection** rule above.
 
+   It reads `config.rulebook_path` / `config.standards_path` and returns a verdict (BLOCK / CHANGES
+   REQUESTED / LGTM) plus findings. **When TRACK (from analysis) includes frontend, inject
+   `<mango>/templates/frontend-rubric.md` into the reviewer's brief** (and the challenger's) so it also
+   scores the frontend rubric — see the **Frontend track** section below. Do **not** fork the agents
+   per track; the rubric is injected content.
+
    **Waiving review is TWO decisions, not one.** `--no-reviewer` and `--no-challenger` are
-   **separate flags, each defaulting to its seat RUNNING**, and neither implies the other. They buy
-   different things at different prices: the reviewer grounds findings in `config.rulebook_path` and
-   costs roughly 108k per round; the ticket-blind challenger re-derives the requirements and costs
-   roughly 58k. This is the **single** reviewer-dispatch decision in mango, exactly as step 2 is the single
+   **separate flags, each defaulting to its seat RUNNING**, and neither implies the other. This is the
+   **single** reviewer-dispatch decision in mango, exactly as step 2 is the single
    challenger-dispatch decision: `solve` and `autorun` route through both and build no parallel one.
    When the flag is set, state `REVIEWER: OFF (--no-reviewer)` in the review output, record it in the
    working doc beside the challenger's state, and — under `autorun` — carry it to **line one of
-   `DISCLOSURE`, where each seat is recorded SEPARATELY**. A morning reader must be able to tell
-   *"clean, nobody looked"* from *"clean, the blind reviewer looked"*. Without the flag the reviewer
+   `DISCLOSURE`, where each seat is recorded SEPARATELY**. Without the flag the reviewer
    runs and `REVIEWER: ON` is recorded the same way. **Both seats waived is recorded, not refused** —
    the flags plus the disclosure are the mechanism. (`quick` never reaches this step: the lite lane
-   runs its own reviewer-only check, so both flags are inert there rather than a second way to waive.) It reads `config.rulebook_path` / `config.standards_path` and
-   returns a verdict (BLOCK / CHANGES REQUESTED / LGTM) plus findings. **When TRACK (from analysis)
-   includes frontend, inject `<mango>/templates/frontend-rubric.md` into the reviewer's
-   brief** (and the challenger's) so it also scores the frontend rubric — see the **Frontend track**
-   section below. Do **not** fork the agents per track; the rubric is injected content.
+   runs its own reviewer-only check, so both flags are inert there.)
+
+   **A waiver over a high-stakes path holds only under `--accept-high-stakes`.** Under
+   `--no-reviewer`, first run `python3 <mango>/scripts/high_stakes.py --base <base> --head <branch>`
+   and quote its output. Exit 0 → the waiver holds. Exit 2 (a path matches) or 3 (`could-not-run`) →
+   it holds only with `--accept-high-stakes`: record `REVIEWER: OFF (--no-reviewer
+   --accept-high-stakes)` and the matched paths. Without it, **run the reviewer anyway** and record
+   `REVIEWER: ON (--no-reviewer refused: high-stakes)` with the matched paths. `--accept-high-stakes`
+   alone waives nothing.
 2. **Run the `challenger` agent ticket-blind — unless `--no-challenger` was passed.** This is the
    **single** challenger-dispatch decision in the lifecycle (`/mango:challenge` runs outside it):
-   `solve` and `autorun` route through it and neither builds a parallel one. (`quick` never reaches this step — the lite lane is reviewer-only by
-   design, so the flag is inert there rather than a second way to waive.)
+   `solve` and `autorun` route through it and neither builds a parallel one. (`quick` never reaches
+   this step, so the flag is inert there.)
 
    **The challenger runs by DEFAULT.** It is skipped only when the invocation carried
    **`--no-challenger`** (`/mango:solve <KEY> --no-challenger`, `/mango:autorun <KEY>
    --no-challenger`). Waiving it is a **deliberate decision recorded as an argument**, never an
    improvised instruction: when the flag is set, state `CHALLENGER: OFF (--no-challenger)` in the
-   review output, record the flag state in the working doc so a later comparison across runs is
-   possible, and — under `autorun` — carry it to **line one of `DISCLOSURE`**. A clean verdict from a
+   review output, record the flag state in the working doc, and — under `autorun` — carry it to **line one of `DISCLOSURE`**. A clean verdict from a
    run with no challenger is not evidence that anything independent looked at the work; say that
    rather than reporting a bare clean. Without the flag the challenger runs, and
    `CHALLENGER: ON` is recorded the same way.
