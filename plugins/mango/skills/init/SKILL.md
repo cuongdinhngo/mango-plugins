@@ -22,6 +22,12 @@ produce grounded, project-specific output instead of generic noise.
    - The git remote → guess `tracker.base_url` and `tracker.project_key`.
    - The existing branch naming convention → propose `branch_strategy`.
    - Existing docs that look like a rule book → propose `rulebook_path`.
+   - **High-stakes path candidates — observed only.** List a candidate glob only with a cited
+     observation: a tracked migrations directory (`git ls-files`); a path the rule book names for
+     auth, access control or data access (quote the rule-book line); with a code graph (step 3a), the
+     module of a symbol in those areas (quote the tool answer). Mark each `UNVERIFIED`. No observation
+     → no candidate. Then ask **one** question listing them; write only the globs the user confirms,
+     and write `"high_stakes_paths": []` on a no. `high_stakes_paths` already set → keep it, ask nothing.
 2. **Interview only for the undetectable.** Ask the user only for what cannot be observed: the
    rule-book location (if none found), `tracker.cli` (the write command), `tracker.read_mcp`, and
    the `ticket_header_schema` (header → C/R/G/AC). **Mark every guessed value `UNVERIFIED`** in the

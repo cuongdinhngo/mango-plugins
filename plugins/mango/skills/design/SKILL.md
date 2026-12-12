@@ -87,7 +87,9 @@ this phase.
    - **traced** — paste the **command you ran and its actual output** (trimmed, verbatim, never
      re-typed — the same empirical-output rule `execute` applies) plus what it found: the real
      producers/consumers folded into the change list above, **or** the command's empty result. A row with
-     no command and no output is **not** a trace, however confident the prose.
+     no command and no output is **not** a trace, however confident the prose. With a code graph (see
+     `analysis` step 8), trace with `explain_path` or `find_callers` first: the call and its returned
+     output are the command and its output.
    - **`does not apply because <reason>`** — the literal phrase, where `<reason>` names the property of
      **this** change that puts the handle out of scope (e.g. *"the change adds no shared symbol: the new
      enum is file-local and has no importer"*). This **closes** the handle and is a fully legal answer.

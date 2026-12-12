@@ -76,7 +76,7 @@ Twelve behaviours are **Experimental** today:
   **Not Experimental**: it never merges, a want-decision parks and is never assumed, a conflict parks and
   is never resolved, and every ticket's gates close inside its own `autorun`.
 - **the code-graph companion (`code_graph`, code-atlas).** Experimental: how `init` and `doctor` detect
-  it, the key's shape, and which skills use the graph. One real project each for `init` and `doctor`.
+  it, the key's shape, and how `analysis`, `design` and the challenger use it (no real run yet).
   **Not Experimental**: mango never installs it, never fails a check for it, runs fully without it, and
   a graph answer never sets a rule.
 

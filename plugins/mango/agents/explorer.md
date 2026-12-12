@@ -18,6 +18,7 @@ Given a question and a starting point (a symptom, a route, a symbol, a file), fi
 - the **blast radius** — what else reads or writes the same code, data, or config — and which of
   `config.repos` (from `${CLAUDE_PROJECT_DIR}/.harness.json`) it reaches.
 
+With a code-atlas MCP tool, ask `find_callers` / `impact` before grep, and cite the tool and symbol.
 Every finding carries `path:line`. Light judgment is allowed only to decide where to look next and to
 mark a finding as likely relevant or likely not.
 

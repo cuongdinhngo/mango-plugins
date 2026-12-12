@@ -73,6 +73,11 @@ An empty range is a reason to look harder, never a reason to rubber-stamp a no-c
 3. For each requirement, judge: **met** / **not met** / **can't tell**, each with `path:line`
    evidence.
 4. Flag anything the diff does that the ticket did not ask for (possible scope creep).
+5. **Callers outside the diff.** For each symbol whose signature or contract the diff changes, find
+   its callers **outside** the diff: with a code-atlas MCP tool, `find_callers` (machine output, not
+   authored context, so independence holds); otherwise grep. A caller the diff did not update →
+   **not met** or **can't tell**, with that caller's `path:line`. No graph → say
+   `code graph: not available` once.
 
 ## Output
 
