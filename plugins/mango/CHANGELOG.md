@@ -5,6 +5,58 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.31.0] — 2026-12-12
+
+**`doctor` now reports an empty `high_stakes_paths` and a path glob that matches no file, and `init`
+and `doctor` set up code-atlas as mango's one named companion tool.** A project that followed the
+onboarding steps could run with no high-stakes path declared, and nothing said so: the anchor project
+skipped the reviewer on 97 of 134 tickets with the key absent. A glob that points at a renamed path
+protected nothing, also silently.
+
+- **Added (`doctor` check 12):** one ⚠ when `high_stakes_paths` is absent or `[]`. One ⚠ per glob in
+  `high_stakes_paths` or `orchestrate.serial_classes` that matches no file in `git ls-files`. Never a
+  ❌; the key stays optional.
+- **Changed (`validate.py`):** the check "`doctor` must not mention `high_stakes_paths`" is replaced by
+  five stronger ones: `doctor` must report the key, must not list it as required, must warn only, must
+  warn exactly once when it is empty, and must cover dead globs in both keys. The old check enforced
+  "not required" as "never named", which hid the empty key.
+- **Changed (`harness.minimal.json`, `docs/ADOPTION.md`):** the minimal config ships
+  `"high_stakes_paths": []`, so the key is visible and `doctor` warns until it is filled. ADOPTION
+  week 3 says what to list. Minimal and the generated reference, which calls the key Recommended, now
+  agree.
+- **Added (`code_graph` key, `init` step 3a, `doctor` check 13): code-atlas, the one named companion.**
+  `init` keeps an existing key. Otherwise it detects the `code-atlas` command and MCP tool read-only.
+  Both present → it writes `mode: "recommended"` and suggests building the index. Either missing → it
+  prints code-atlas's own install commands and asks one question; no → `mode: "off"`. It never
+  installs anything and never writes the key silently. The plugin is pinned to the installed tool's
+  version from `uv tool list` / `pipx list`, because the plugin passes `--expect-version` to the tool.
+  `doctor` warns when the key is absent, notes `off`, and under `recommended` warns on a missing part
+  or a missing or stale index. Never a ❌. Marked **Experimental**; its safety boundaries are not.
+- **Added (`CONTRIBUTING.md`, `CLAUDE.md`):** mango names exactly one external tool, code-atlas, under
+  three limits: mango runs fully without it, a graph answer never sets a rule, and fixtures stay
+  generic. The limits are in CONTRIBUTING, not `PRINCIPLES.md`. They bind the maintainer adding a use,
+  and each using skill carries its own not-available directive. So the always-loaded core does not grow.
+- **Budget raised (`docs/budgets.json`): `principles/maturity.md` 1035 → 1089 words.** A new
+  Experimental behaviour must be labelled in that file, its single source, and the four-line entry
+  cannot move elsewhere.
+- **Not added:** code-atlas as a second plugin in this marketplace. A pin here would drift from the tool
+  the user installed at every code-atlas release.
+- **Verified, and how.** `validate.py` OK, with 2621 checks. Every new check was mutation-tested: each
+  of 12 deliberate weakenings of `doctor` or `init` turned it red. There is **no smoke fixture** for
+  check 12, check 13 or step 3a. They were verified instead by headless runs of this branch's plugin on
+  two real projects, with their working trees left unchanged:
+  - `doctor` on the anchor project: exactly one ⚠ for the empty key, ✅ for its one `serial_classes`
+    glob, and ⚠ for the absent `code_graph`.
+  - `init` on a second project, in a throwaway worktree, through three paths:
+    1. Installed: it proposed `recommended` and waited for the yes, because the config existed. The
+       edit was +5/−2 and left valid JSON.
+    2. MCP hidden, answered no: it asked one question and wrote `off`.
+    3. MCP hidden, after the fix below: it printed the plugin at the installed tool's tag.
+
+  The dead-glob ⚠ has not run on real data; only `validate.py` guards its wording.
+- **Fixed before release:** the first `init` run printed "latest release" for the plugin while the tool
+  was already installed at an older tag.
+
 ## [1.30.0] — 2026-12-05
 
 **The post-merge `TREE-COMPARISON` holds on a correct run whatever the merge strategy, and still breaks
