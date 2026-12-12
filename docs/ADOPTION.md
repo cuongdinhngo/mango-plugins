@@ -22,7 +22,8 @@ shows no ❌. Use `/mango:quick <KEY>` for single-file bug fixes.
 ## Week 3 — the full lifecycle on risky tickets
 
 **Action:** run `/mango:solve <KEY>` on tickets sized M–L, or touching the globs you list in
-`high_stakes_paths`. Connect a tracker (`tracker.cli`, `tracker.read_mcp`) if you want one.
+`high_stakes_paths`. List there the paths where a mistake is costly or irreversible (migrations, auth,
+access control, data access); `doctor` warns while the list is empty. Connect a tracker (`tracker.cli`, `tracker.read_mcp`) if you want one.
 
 **Measure:** per ticket, the challenger's `not met` items that were real, and the cost — record both
 in the shape of [`COST.md`](./COST.md).

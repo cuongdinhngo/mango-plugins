@@ -36,8 +36,10 @@
   "pr_host": "REPLACE_ME (e.g. the host/command used to open a pull request)",
   "//lessons_path": "Where finalise writes each ticket's durable lesson; the learning loop recalls claims from it.",
   "lessons_path": "docs/LESSONS.md",
-  "//high_stakes_paths": "OPTIONAL array of globs the PROJECT declares high-stakes (default []). execute keeps implementation on the main loop (no implementer dispatch) when the approved change list touches a match; review ORs it with its existing high-stakes signals (security tag, auth / access control / data access / schema-migration per rulebook_path) when selecting reviewer-max. It only ever tightens — it never removes a built-in signal. doctor does not require it.",
+  "//high_stakes_paths": "OPTIONAL array of globs the PROJECT declares high-stakes (default []). execute keeps implementation on the main loop (no implementer dispatch) when the approved change list touches a match; review ORs it with its existing high-stakes signals (security tag, auth / access control / data access / schema-migration per rulebook_path) when selecting reviewer-max. It only ever tightens — it never removes a built-in signal. doctor does not require it; it warns when the key is empty or a glob matches no file.",
   "high_stakes_paths": [],
+  "//code_graph": "RECOMMENDED companion: the code-atlas code graph (the one external tool mango names). init asks once and writes it; mode \"recommended\" = skills that say so use the graph when it is installed and indexed, and record one line and proceed without it otherwise; mode \"off\" = never used, and doctor prints a note instead of a warning. Absent = treated as off, and doctor warns that no code graph is configured. mango runs fully without it; it never sets a rule.",
+  "code_graph": { "provider": "code-atlas", "mode": "recommended" },
 
   "//== ADVANCED (safe to omit) ==": "",
   "//context_file": "The host's ALWAYS-ON context file — the one the coding host auto-loads into every session. Default CLAUDE.md. Some hosts load AGENTS.md instead (a project may keep a CLAUDE.md that only imports it). init hoists the mango:standing-context POINTER block into THIS file and doctor checks THIS file, so on an AGENTS-first project set it to AGENTS.md. It is still a pointer, never a copy, and never holds a secret.",

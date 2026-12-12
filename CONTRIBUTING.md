@@ -58,6 +58,21 @@ ever references `RATIONALE.md` (which would put the why back on the runtime path
 test for any candidate cut: *"if I delete this, does any instruction, gate, condition, count, format,
 or escalation disappear?"* If yes or unsure — **keep it**.
 
+## One named companion tool: code-atlas
+
+mango names exactly **one** external tool, **code-atlas** (a code-graph MCP server). Setup (`init`,
+`doctor`) may recommend it, and a skill may use it where that skill says so. Every other tool reaches
+mango through the project's `.harness.json`. A change that adds a code-atlas use must keep three
+limits:
+
+1. **mango runs fully without it.** The skill that uses it carries its own directive for the case
+   where it is not installed, has no index, or the project turned it off: record one line that the
+   code graph was not available, then proceed as without it. Never a ❌, never a blocked gate.
+2. **It answers; it never rules.** A graph answer is evidence, cited like a grep hit (tool, symbol,
+   `path:line`). It never sets, changes or ratifies a project rule.
+3. **Fixtures stay generic.** No fixture depends on a real repository; a fixture that needs a graph
+   ships its own sample.
+
 ## Per-skill smoke guard
 
 mango has **no behavioural regression suite**; the 126-job suite was retired in 1.16.0. What remains is

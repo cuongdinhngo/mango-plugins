@@ -7,7 +7,7 @@ Every shipped behaviour carries an honest maturity level so a reader knows what 
 - **Experimental** — works and has been validated, but its exact shape may still change until further
   real-world use. Marked explicitly at the behaviour.
 
-Eleven behaviours are **Experimental** today:
+Twelve behaviours are **Experimental** today:
 
 - **the unattended lane (`autorun`) and its three envelope artifacts.** The gate conditions it closes on
   are the shipped ones and are Stable; what is Experimental is the unattended closing itself, the exact
@@ -75,6 +75,10 @@ Eleven behaviours are **Experimental** today:
   stacking, the change-list read), the inbox and the collector. Four real fleets ran; their speed is untested.
   **Not Experimental**: it never merges, a want-decision parks and is never assumed, a conflict parks and
   is never resolved, and every ticket's gates close inside its own `autorun`.
+- **the code-graph companion (`code_graph`, code-atlas).** Experimental: how `init` and `doctor` detect
+  it, the key's shape, and which skills use the graph. One real project each for `init` and `doctor`.
+  **Not Experimental**: mango never installs it, never fails a check for it, runs fully without it, and
+  a graph answer never sets a rule.
 
 Everything else on the ticket and epic paths is **Stable** — ticket-path classification (want-decision /
 how-decision), `ASSUMED` handling, the 1-dispatch exposure-checker, epic detection, the enumerated

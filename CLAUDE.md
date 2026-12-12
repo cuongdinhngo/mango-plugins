@@ -76,6 +76,9 @@ version bump is tagged `v<version>` and released by `.github/workflows/release.y
   than a unit-mock.
 - **Project-agnostic, English-only, public repo.** Fixtures use `PROJ-*` keys and no real project,
   ticket, library, framework, or brand. No secrets anywhere — not in config, docs, or fixtures.
+- **One named exception: code-atlas.** mango may name and recommend code-atlas, and no other tool,
+  within the three limits in `CONTRIBUTING.md` → *One named companion tool* (runs without it, it
+  never rules, fixtures stay generic).
 - **Verify before push**, and show the verification output rather than asserting it passed.
 
 ## Pointers (the sources of truth — never copied here)

@@ -124,6 +124,31 @@ Then read `${CLAUDE_PROJECT_DIR}/.harness.json`. Run every check below and emit 
     ("`spec-reviewer` sets `omitClaudeMd`, which this host does not support: spec reviewers start with
     CLAUDE.md loaded — update the host"). Cannot run or parse → ⚠ "host version not checkable".
 
+12. **Project-declared path globs — warns, never blocks.** `config.high_stakes_paths` is optional:
+    never list it as a required key and never emit a ❌ for it.
+    - `high_stakes_paths` **absent or `[]`** → exactly **one** ⚠: "`high_stakes_paths` is empty: only
+      the built-in high-stakes signals apply (security tag, auth / access control / data access /
+      schema-migration per `rulebook_path`). Declare the project's sensitive globs — see the
+      `//high_stakes_paths` note in `<mango>/config/harness.example.json`."
+    - Every glob in `high_stakes_paths` and in each class of `orchestrate.serial_classes` that matches
+      **no file** in the project → one ⚠ per glob, naming the key and the glob: "`<key>`: `<glob>`
+      matches no file — a renamed or mistyped path protects nothing." Match against
+      `git ls-files`, reading each glob as `fnmatch` does (`*` also crosses `/`), the reading
+      `orchestrate` uses. `git ls-files` unavailable → one ⚠ "path globs not checkable: no git file
+      list".
+    - Key set and every glob matches at least one file → one ✅ naming the glob count.
+
+13. **Code graph companion — warns, never blocks.** Read `config.code_graph`. Never emit a ❌ for it.
+    - **Absent** → one ⚠: "no code graph configured: mango runs without it. To add code-atlas, set
+      `code_graph` — see the `//code_graph` note in `<mango>/config/harness.example.json`."
+    - **`mode` = `"off"`** → one informational line (no ✅/⚠): "code graph turned off by the project."
+    - **`mode` = `"recommended"`** → check the `code-atlas` command is on `PATH` and this session exposes
+      a code-atlas MCP tool. Either missing → one ⚠ naming the missing part and pointing to `/mango:init`
+      for the install commands. Both present → call `get_index_status`: an index that is present and
+      not stale → ✅; no index or a stale one → ⚠ "suggest `build_or_update_index`" (never run it).
+    - **`provider` other than `"code-atlas"`, or any other `mode` value** → one ⚠ "unknown `code_graph`
+      value `<value>`; read as off."
+
 ## Output
 
 Print the checklist, then a one-line summary `DOCTOR: <p> pass | <w> warn | <f> fail`. If any ❌,
