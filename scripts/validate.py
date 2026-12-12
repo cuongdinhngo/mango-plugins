@@ -3760,6 +3760,33 @@ def validate_delegation_agents():
           "delegation: doctor must warn per glob in high_stakes_paths / serial_classes that matches no file")
 
 
+def validate_high_stakes_waiver():
+    """HSP-4: a --no-reviewer waiver over a high_stakes_paths path holds only under --accept-high-stakes."""
+    review = skill_text("review")
+    m = re.search(r"\*\*A waiver over a high-stakes path holds only under `--accept-high-stakes`\.\*\*(.*?)(?=\n\n)",
+                  review, re.S)
+    check(m is not None, "high-stakes waiver: review must carry the paragraph 'A waiver over a high-stakes path holds only under --accept-high-stakes'")
+    body = m.group(1) if m else ""
+    for needle, what in (("scripts/high_stakes.py", "run the shipped matcher"),
+                         ("quote its output", "quote the matcher's output"),
+                         ("Exit 0", "say exit 0 is the only clean result"),
+                         ("`could-not-run`", "treat could-not-run like a match"),
+                         ("run the reviewer anyway", "run the reviewer when the override is absent"),
+                         ("refused: high-stakes", "record the refused waiver"),
+                         ("alone waives nothing", "say the override alone waives nothing")):
+        check(needle in body, f"high-stakes waiver: review must {what} ('{needle}')")
+    for skill in ("autorun", "solve"):
+        check("--accept-high-stakes" in skill_text(skill),
+              f"high-stakes waiver: {skill} must pass --accept-high-stakes through to review")
+    check("high-stakes-override" in skill_text("autorun"),
+          "high-stakes waiver: autorun must record the override in the contract's high-stakes-override header")
+    script = ROOT / "plugins" / "mango" / "scripts" / "high_stakes.py"
+    check(script.is_file(), "high-stakes waiver: plugins/mango/scripts/high_stakes.py must exist")
+    rc_src = (ROOT / "plugins" / "mango" / "scripts" / "run_contract.py").read_text(encoding="utf-8")
+    check("import high_stakes" in rc_src and "1c. HIGH-STAKES WAIVER" in rc_src,
+          "high-stakes waiver: run_contract.py disclosure-seed must compute the match with high_stakes.py and write line 1c")
+
+
 def validate_code_graph_companion():
     """CA-1: init asks once and never installs; doctor warns, never fails; the example declares the key."""
     plugin = ROOT / "plugins" / "mango"
@@ -4013,6 +4040,7 @@ def main():
     validate_spec_reviewer()
     validate_maturity_count()
     validate_code_graph_companion()
+    validate_high_stakes_waiver()
     validate_orchestrate()
     validate_doc_consistency()
 

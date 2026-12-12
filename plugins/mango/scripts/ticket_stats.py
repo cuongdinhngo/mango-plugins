@@ -165,6 +165,11 @@ def stats(text, lane=None, session_tokens=None, minutes=None, real=None, mango=N
         body = body.split("\n", 1)[-1]          # the separator line itself is not the header
     secs = sections(body)
     header = secs[""]
+    # The template carries SCOPE in the header zone; `analysis` and `design` declare it in their own
+    # phase sections. The header wins; otherwise the LAST declaration, so a scope `design` adjusted is
+    # the one counted. TIER is read from the header only: a `TIER: full` found in a phase section cannot
+    # tell `full` from an `autorun` whose DISCLOSURE went only to the PR, so it stays unknown (`--lane`).
+    later = body.splitlines()[::-1]
     tier = header_value(header, "TIER")
     phase5 = section(secs, "Phase 5")
     review = section(secs, "Phase 4")
@@ -174,7 +179,7 @@ def stats(text, lane=None, session_tokens=None, minutes=None, real=None, mango=N
         elif tier == "full":
             disclosed = any(re.match(r"[\s>#*`-]*DISCLOSURE\b", line) for line in phase5)
             lane = "autorun" if disclosed else "full"
-    scope = header_value(header, "SCOPE")
+    scope = header_value(header, "SCOPE") or header_value(later, "SCOPE")
     files = read_files(review)
     dispatches, tokens, unmeasured = read_ledger(section(secs, "Cost ledger"))
     gates = sum(1 for line in text.splitlines()

@@ -20,14 +20,14 @@ State up front, verbatim: **"I stop and wait for you at every ✋ gate."**
 
 ## Arguments
 
-`/mango:solve <KEY> [--no-reviewer] [--no-challenger]`
+`/mango:solve <KEY> [--no-reviewer [--accept-high-stakes]] [--no-challenger]`
 
 **Waiving review is TWO decisions, not one — two flags, each defaulting to its seat RUNNING.**
-`--no-reviewer` waives the rule-book-grounded reviewer (about 108k per round); `--no-challenger` waives
-the ticket-blind challenger (about 58k). **Neither implies the other.** Waiving is a **deliberate decision recorded as an
+`--no-reviewer` waives the rule-book-grounded reviewer; `--no-challenger` waives
+the ticket-blind challenger. **Neither implies the other.** Waiving is a **deliberate decision recorded as an
 argument**, never an improvised mid-run instruction: pass both flag states to `review`, which owns the
 **single** reviewer-dispatch decision (step 1) and the **single** challenger-dispatch decision (step 2)
-— do not build a second one here. Record `REVIEWER: ON | OFF (--no-reviewer)` and
+— do not build a second one here; pass `--accept-high-stakes` through too. Record `REVIEWER: ON | OFF (--no-reviewer)` and
 `CHALLENGER: ON | OFF (--no-challenger)` in the working doc, **separately**, and report the resulting
 clean verdict as `clean (reviewer only — CHALLENGER: OFF)`, `clean (challenger only — REVIEWER: OFF)`,
 or `clean (nobody looked — REVIEWER: OFF, CHALLENGER: OFF)` rather than a bare clean. Both waived is

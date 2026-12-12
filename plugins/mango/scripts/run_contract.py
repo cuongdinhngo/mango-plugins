@@ -19,7 +19,7 @@ Subcommands
   write            <spec.json> [--repo DIR]   emit a contract, deriving every derivable value
   validate         <contract>  --phase t0|gate2|close|post-merge
   bind             <contract>  NAME=VALUE ...  --out FILE
-  disclosure-seed  <contract>
+  disclosure-seed  <contract>  [--repo DIR] [--config FILE]
 
 Exit codes: 0 ok · 2 the contract does not parse / refuses to bind · 1 usage or I/O error.
 """
@@ -32,6 +32,9 @@ import subprocess
 import sys
 
 GRAMMAR_VERSION = "RUN CONTRACT v1"
+# Header keys added after v1 shipped. A contract written before them still parses; absent reads as
+# the safe default ('no').
+OPTIONAL_HEADER_KEYS = {"high-stakes-override"}
 
 # The shell every condition check is written for. Named EXPLICITLY (never left to the host) so one
 # check behaves the same on every machine: `/bin/sh` is dash on Debian and cmd.exe on Windows, and a
@@ -52,6 +55,7 @@ HEADER_KEYS = [
     "merge-strategy",
     "reviewer",
     "challenger",
+    "high-stakes-override",
     "handover-authorisation",
     "call-ceiling",
     "per-call-estimate",
@@ -303,7 +307,7 @@ def parse(text):
                 current["fields"][key] = value
 
     for key in HEADER_KEYS:
-        if key not in header:
+        if key not in header and key not in OPTIONAL_HEADER_KEYS:
             reasons.append(f"the header is missing '{key}'")
     if reasons:
         raise ContractError(reasons)
@@ -408,6 +412,14 @@ def validate(text, phase):
     for seat in ("reviewer", "challenger"):
         if header.get(seat) not in ("on", "off"):
             reasons.append(f"header '{seat}' must be exactly 'on' or 'off'")
+    # Absent (a contract written before 1.32.0) or empty reads as 'no'.
+    override = header.get("high-stakes-override", "") or "no"
+    if override not in ("yes", "no"):
+        reasons.append("header 'high-stakes-override' must be exactly 'yes' or 'no'")
+    elif override == "yes" and header.get("reviewer") != "off":
+        reasons.append(
+            "header 'high-stakes-override' is 'yes' but 'reviewer' is not 'off' — "
+            "`--accept-high-stakes` only accepts a `--no-reviewer` waiver; alone it waives nothing")
     if not header.get("handover-authorisation", "").strip():
         reasons.append(
             "header 'handover-authorisation' is empty — the run performs two outward actions with "
@@ -520,15 +532,28 @@ def bind(text, bindings, phase="gate2"):
 # --------------------------------------------------------------------------- disclosure
 
 
-def disclosure_seed(header, conditions, contract_path="<contract>"):
-    """The machine-writable floor of DISCLOSURE. Everything else only the agent knows."""
+def disclosure_seed(header, conditions, contract_path="<contract>", high_stakes=None):
+    """The machine-writable floor of DISCLOSURE. Everything else only the agent knows.
+
+    `high_stakes` is `high_stakes.run()`'s (exit code, lines) for the change, or None when it was not
+    computed. It matters only when the reviewer was waived: a waiver over a changed path that matches
+    `high_stakes_paths` holds only under `--accept-high-stakes`; otherwise `review` ran the reviewer."""
     out = ["DISCLOSURE"]
     # Line one records BOTH independent eyes, SEPARATELY. Waiving review is two decisions, not one:
     # a morning reader must be able to tell "clean, nobody looked" from "clean, the blind reviewer
     # looked". Collapsing them into one state loses exactly that distinction.
     reviewer, challenger = header.get("reviewer", ""), header.get("challenger", "")
+    accepted = (header.get("high-stakes-override", "") or "no") == "yes"
+    hs_code, hs_lines = high_stakes if high_stakes else (None, [])
+    refused = reviewer == "off" and not accepted and hs_code is not None and hs_code != 0
+    if refused:
+        reviewer = "refused"
     out.append(
         "  1a. REVIEWER: " + (
+            "ON — `--no-reviewer` was REFUSED: the change touches a path in `high_stakes_paths` (or the "
+            "match could not be computed) and `--accept-high-stakes` was not passed, so `review` runs "
+            "the reviewer."
+            if reviewer == "refused" else
             "OFF — waived by `--no-reviewer`. No rule-book-grounded review of the diff ran; "
             "a clean result below carries no reviewer finding because none was sought."
             if reviewer == "off" else
@@ -541,6 +566,15 @@ def disclosure_seed(header, conditions, contract_path="<contract>"):
             if challenger == "off" else
             "ON — enabled for this run. Whether it ran is the review phase's record, not this line: a run "
             "that stopped before review ran no challenger."))
+    if reviewer in ("off", "refused") and hs_lines:
+        label = ("ACCEPTED by `--accept-high-stakes` — nobody reviewed these against the rule book"
+                 if reviewer == "off" and hs_code not in (None, 0) else
+                 "the waiver was checked against high_stakes_paths")
+        out.append(f"  1c. HIGH-STAKES WAIVER: {label}.")
+        out.extend("      " + line for line in hs_lines)
+    elif reviewer == "off":
+        out.append("  1c. HIGH-STAKES WAIVER: not checked — no high_stakes_paths match was computed for "
+                   "this seed. Never read as no match.")
     if reviewer == "off" and challenger == "off":
         out.append(
             "      BOTH SEATS OFF — nothing but the author looked at this diff. This is recorded, "
@@ -613,7 +647,14 @@ def main(argv):
         if cmd == "disclosure-seed":
             text = open(args[0], encoding="utf-8").read()
             header, conditions = parse(text)
-            sys.stdout.write(disclosure_seed(header, conditions, contract_path=args[0]))
+            high_stakes = None
+            if header.get("reviewer") == "off":
+                import high_stakes as hs   # the one matcher `review` also runs
+                base_sha = header.get("base", "").partition("@")[2] or header.get("base", "")
+                repo = opt("--repo") or header.get("repo") or "."
+                high_stakes = hs.run(repo, base_sha, header.get("branch") or "HEAD", opt("--config"))
+            sys.stdout.write(disclosure_seed(header, conditions, contract_path=args[0],
+                                             high_stakes=high_stakes))
             return 0
     except ContractError as exc:
         print("RUN CONTRACT: DOES NOT PARSE — the run does not start.")

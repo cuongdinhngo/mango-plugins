@@ -5,6 +5,62 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.32.0] — 2026-12-12
+
+**A `--no-reviewer` waiver over a path in `high_stakes_paths` now holds only under a second flag,
+`--accept-high-stakes`; without it, `review` runs the reviewer anyway.** Until now the waiver was
+recorded and never refused, so a waiver on a migration read exactly like a waiver on a docs change.
+The anchor project waived the reviewer on 97 of 134 tickets.
+
+- **Added (`scripts/high_stakes.py`):** lists the paths a change touches and matches them against
+  `high_stakes_paths`. It reads globs the way `doctor` does (`*` crosses `/`) and counts uncommitted
+  and untracked paths at `HEAD`. Exit 0 no match · 2 a match · 3 could-not-run · 1 usage, following the
+  `check_lines.py` convention (`docs/PROTOCOL.md` §6). Read-only.
+- **Changed (`review` step 1):** under `--no-reviewer`, `review` runs the matcher first and quotes its
+  output.
+  - Exit 0: the waiver holds, as before.
+  - A match, or could-not-run: the waiver holds only with `--accept-high-stakes`, recorded as
+    `REVIEWER: OFF (--no-reviewer --accept-high-stakes)` with the matched paths. Otherwise the reviewer
+    runs, recorded as `REVIEWER: ON (--no-reviewer refused: high-stakes)`.
+  - `--accept-high-stakes` alone waives nothing.
+- **Changed (`run_contract.py`):** a new optional header, `high-stakes-override: yes|no`.
+  - `yes` without `reviewer: off` does not parse. A contract written before 1.32.0, which lacks the
+    header, still parses, and the missing header reads as `no`.
+  - `disclosure-seed` runs the same matcher when the reviewer was waived. Line `1a` then reads
+    `ON — --no-reviewer was REFUSED` when the waiver did not hold. A new line `1c` lists the matched
+    paths, or says the match was not checked: that is never read as no match.
+- **Changed (`autorun`, `solve`):** both take `--accept-high-stakes` and pass it to `review`;
+  `autorun` records it in the contract.
+- **Not changed (`orchestrate`):** it passes no `--accept-high-stakes`. A fleet ticket that touches a
+  high-stakes path therefore gets the reviewer even under `--no-reviewer`. That is the safe default;
+  passing the flag through can come later.
+- **Scope of the trigger:** only `high_stakes_paths` globs trigger the refusal, because a script can
+  match them. The built-in signals (security tag, auth or data access per the rule book) still only
+  select `reviewer-max`, as before. So a project with an empty `high_stakes_paths` sees no change:
+  1.31.0's `doctor` warning is what moves it.
+- **Fixed (`ticket_stats.py`, D-01):**
+  - **What was wrong:** it read `SCOPE` only from the doc's header zone. Real docs record `SCOPE` in
+    the `analysis` and `design` sections, so `scope` read `unknown` on every one.
+  - **Now:** the header still wins; otherwise the last declaration counts.
+  - **`TIER` stays header-only:** a phase-section `TIER: full` cannot tell `full` from an `autorun`
+    whose `DISCLOSURE` went only to the PR, so it stays `unknown` and needs `--lane`.
+  - **D-01 still adds no rows:** a scan of 338 working docs across six projects found **none** that
+    yields a complete row. Every one lacks the minutes, the session tokens and the mango version, and
+    most lack the lane or the gate lines. A row needs a fresh ticket run with `--lane`, `--minutes`,
+    `--session-tokens` and `--mango`.
+- **Budgets:** `review` 3504 → 3502 words, `solve` 2905 → 2904, `autorun` 3800 → 3795. Rationale
+  sentences moved out of the skills to make room; the cost figures stay in `RATIONALE.md`.
+- **Verified, and how:**
+  - `validate.py` OK; new checks guard the review paragraph and the pass-through.
+  - Envelope tests: 15 new ones for the waiver and 1 for the `SCOPE` read; the suite is 323 tests OK
+    (skipped=1).
+  - Mutation tests: 4 weakenings, all red. They removed "run the reviewer anyway", disabled the glob
+    match, disabled the refusal in the seed, and dropped the `SCOPE` fallback.
+  - Real data: the matcher on a real anchor-project merge read 0 under the project's empty key, and 5
+    with a glob over the changed files.
+  - **No fixture (F-2) was written**, by the maintainer's decision: behaviour is verified on real runs
+    and deterministic tests, not on new fixtures.
+
 ## [1.31.0] — 2026-12-12
 
 **`doctor` now reports an empty `high_stakes_paths` and a path glob that matches no file, and `init`

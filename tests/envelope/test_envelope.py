@@ -31,6 +31,7 @@ SCRIPTS = ROOT / "plugins" / "mango" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import budget  # noqa: E402
+import high_stakes as hs  # noqa: E402
 import reconcile  # noqa: E402
 import run_contract as rc  # noqa: E402
 import ticket_stats  # noqa: E402
@@ -1248,6 +1249,143 @@ class TestDisclosureSeed(unittest.TestCase):
     def test_an_unknown_ceiling_is_disclosed_as_unknown(self):
         header, conditions = rc.parse(contract(call_ceiling="unknown"))
         self.assertIn("ceiling unknown", rc.disclosure_seed(header, conditions))
+
+
+class TestHighStakesWaiver(unittest.TestCase):
+    """1.32.0 HSP-4 — a `--no-reviewer` waiver over a path in `high_stakes_paths` holds only under
+    `--accept-high-stakes`; a waiver over a docs-only diff reads exactly as before."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.repo = new_repo(os.path.join(self.tmp, "r"))
+        Path(self.repo, ".harness.json").write_text(
+            json.dumps({"high_stakes_paths": ["db/migrations/**", "src/auth/*"]}), encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "config")
+        self.base = git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        git(self.repo, "checkout", "-q", "-b", "feat/PROJ-1-x")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _commit(self, path):
+        Path(self.repo, path).parent.mkdir(parents=True, exist_ok=True)
+        Path(self.repo, path).write_text("x\n", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", path)
+
+    def _run(self, head="feat/PROJ-1-x"):
+        return hs.run(self.repo, self.base, head)
+
+    def _seed(self, override="no", reviewer="off", high_stakes="compute"):
+        text = contract(reviewer=reviewer).replace(
+            "  challenger: on\n", f"  challenger: on\n  high-stakes-override: {override}\n")
+        header, conditions = rc.parse(text)
+        hs_result = self._run() if high_stakes == "compute" else high_stakes
+        return rc.disclosure_seed(header, conditions, high_stakes=hs_result)
+
+    def test_a_docs_only_diff_matches_nothing_and_the_waiver_reads_as_before(self):
+        self._commit("docs/readme.md")
+        code, lines = self._run()
+        self.assertEqual(code, hs.EXIT_NONE)
+        self.assertEqual(lines, ["HIGH-STAKES: 0 changed path(s) match high_stakes_paths"])
+        seed = self._seed().splitlines()
+        self.assertIn("REVIEWER: OFF", seed[1])
+        self.assertIn("--no-reviewer", seed[1])
+
+    def test_a_migration_without_the_override_refuses_the_waiver(self):
+        self._commit("db/migrations/0001_init.sql")
+        code, lines = self._run()
+        self.assertEqual(code, hs.EXIT_MATCH)
+        self.assertIn("  - db/migrations/0001_init.sql (db/migrations/**)", lines)
+        seed = self._seed()
+        self.assertIn("REVIEWER: ON — `--no-reviewer` was REFUSED", seed.splitlines()[1])
+        self.assertIn("db/migrations/0001_init.sql", seed)
+        self.assertNotIn("REVIEWER: OFF", seed)
+
+    def test_the_override_accepts_the_waiver_and_lists_every_matched_path(self):
+        self._commit("db/migrations/0001_init.sql")
+        self._commit("src/auth/login.py")
+        self._commit("docs/readme.md")
+        seed = self._seed(override="yes")
+        self.assertIn("REVIEWER: OFF", seed.splitlines()[1])
+        self.assertIn("1c. HIGH-STAKES WAIVER: ACCEPTED by `--accept-high-stakes`", seed)
+        self.assertIn("2 changed path(s)", seed)
+        self.assertIn("src/auth/login.py (src/auth/*)", seed)
+        self.assertNotIn("docs/readme.md", seed)
+
+    def test_a_waiver_on_a_migration_cannot_look_like_one_on_docs(self):
+        self._commit("docs/readme.md")
+        docs = self._seed(override="yes")
+        self._commit("db/migrations/0001_init.sql")
+        migration = self._seed(override="yes")
+        self.assertNotEqual(docs, migration)
+        self.assertNotIn("ACCEPTED", docs)
+        self.assertIn("ACCEPTED", migration)
+
+    def test_could_not_run_is_never_a_clean_match(self):
+        Path(self.repo, ".harness.json").write_text("{not json", encoding="utf-8")
+        code, lines = self._run()
+        self.assertEqual(code, hs.EXIT_COULD_NOT_RUN)
+        self.assertTrue(lines[0].startswith("HIGH-STAKES: could-not-run"))
+        self.assertIn("was REFUSED", self._seed(high_stakes=(code, lines)).splitlines()[1])
+
+    def test_an_unknown_base_is_could_not_run(self):
+        self.assertEqual(hs.run(self.repo, "0" * 40, "HEAD")[0], hs.EXIT_COULD_NOT_RUN)
+
+    def test_an_empty_key_matches_nothing_and_says_so(self):
+        Path(self.repo, ".harness.json").write_text("{}", encoding="utf-8")
+        self._commit("db/migrations/0001_init.sql")
+        code, lines = self._run()
+        self.assertEqual(code, hs.EXIT_NONE)
+        self.assertIn("the key is empty", lines[0])
+
+    def test_uncommitted_and_untracked_paths_count_at_HEAD(self):
+        Path(self.repo, "src/auth").mkdir(parents=True)
+        Path(self.repo, "src/auth/new.py").write_text("x\n", encoding="utf-8")
+        code, lines = self._run(head="HEAD")
+        self.assertEqual(code, hs.EXIT_MATCH)
+        self.assertIn("  - src/auth/new.py (src/auth/*)", lines)
+
+    def test_a_star_crosses_a_slash_as_doctor_reads_it(self):
+        self._commit("src/auth/deep/token.py")
+        self.assertIn("  - src/auth/deep/token.py (src/auth/*)", self._run()[1])
+
+    def test_the_override_without_a_waiver_does_not_parse(self):
+        text = contract().replace("  challenger: on\n", "  challenger: on\n  high-stakes-override: yes\n")
+        with self.assertRaises(rc.ContractError):
+            rc.validate(text, "t0")
+
+    def test_an_override_other_than_yes_or_no_does_not_parse(self):
+        text = contract(reviewer="off").replace(
+            "  challenger: on\n", "  challenger: on\n  high-stakes-override: maybe\n")
+        with self.assertRaises(rc.ContractError):
+            rc.validate(text, "t0")
+
+    def test_a_contract_written_before_1_32_still_validates(self):
+        rc.validate(contract(reviewer="off"), "t0")
+
+    def test_an_uncomputed_match_is_disclosed_as_not_checked(self):
+        seed = self._seed(high_stakes=None)
+        self.assertIn("REVIEWER: OFF", seed.splitlines()[1])
+        self.assertIn("HIGH-STAKES WAIVER: not checked", seed)
+
+    def test_a_reviewer_left_on_adds_no_waiver_line(self):
+        self._commit("db/migrations/0001_init.sql")
+        seed = self._seed(reviewer="on")
+        self.assertNotIn("HIGH-STAKES", seed)
+        self.assertIn("REVIEWER: ON — enabled", seed)
+
+    def test_the_cli_seed_computes_the_match_from_the_contract(self):
+        self._commit("db/migrations/0001_init.sql")
+        text = contract(reviewer="off", base=f"main@{self.base}").replace("  repo: /repo\n", f"  repo: {self.repo}\n")
+        path = os.path.join(self.tmp, "c.txt")
+        Path(path).write_text(text, encoding="utf-8")
+        out = subprocess.run([sys.executable, str(SCRIPTS / "run_contract.py"), "disclosure-seed", path],
+                             capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("was REFUSED", out.stdout)
+        self.assertIn("db/migrations/0001_init.sql", out.stdout)
 
 
 # --------------------------------------------------------------------------- write / derive
@@ -2515,6 +2653,16 @@ class TestTicketStats(unittest.TestCase):
         row, _ = ticket_stats.stats(poisoned)
         for key, _, _ in ticket_stats.FIELDS:
             self.assertRegex(row[key], ticket_stats.PATTERNS[key])
+
+    def test_a_scope_declared_in_a_phase_section_is_read_and_the_last_one_wins(self):
+        """1.32.0 — `analysis` and `design` declare `SCOPE:` in their own sections, not the header zone.
+        Real docs read `unknown` for it on every ticket. The last declaration is the one `design`
+        confirmed. TIER stays header-only: a phase-section `TIER: full` cannot tell full from autorun."""
+        doc = stats_doc().replace("**SCOPE:** M", "**SCOPE:** S | M | L").replace("**TIER:** full", "**TIER:** lite | full")
+        doc = doc.replace("## Phase 4", "`SCOPE: S`\n`TIER: full`\n\n`SCOPE: L`\n\n## Phase 4", 1)
+        row, _ = ticket_stats.stats(doc)
+        self.assertTrue(row["scope"].startswith("L/"), row["scope"])
+        self.assertEqual(row["lane"], "unknown")
 
     def test_an_option_value_outside_its_shape_is_refused_and_not_echoed(self):
         for opt in ("--mango", "--minutes", "--lane", "--session-tokens", "--real"):
