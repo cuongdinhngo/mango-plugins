@@ -17,9 +17,11 @@ Where each field comes from (the doc's own records; nothing is estimated):
   lane            `TIER: lite` -> quick. `TIER: full` with a `DISCLOSURE` line under `## Phase 5` ->
                   autorun; otherwise full. `--lane` overrides it.
   scope           the `SCOPE:` letter / the number of files on the `Reviewed at` line.
-  dispatches      rows of the `## Cost ledger` table.
+  dispatches      rows of the `Cost ledger` table. A section is found under a heading of any level
+                  from `##` to `######`, so a doc that writes `### Cost ledger` is read the same.
   dispatch_tokens the sum of their Tokens cells; unmeasured = cells marked `unmeasured`.
-  gates           `Gate <n> status:` lines that read `cleared` (in autorun, closed on artifacts).
+  gates           `Gate <n> status:` lines that read `cleared`, bold or plain (in autorun, closed on
+                  artifacts).
   not_met         raised = `not met` on the first `CHALLENGER VERDICT` line; `n/a` on the lite lane
                   with none. Real is a human judgement: `--real` (<= raised), else 0 when raised is 0,
                   else `unknown`.
@@ -68,15 +70,29 @@ FROM_DOC = ("lane", "scope", "dispatches", "dispatch_tokens", "unmeasured", "gat
 # --------------------------------------------------------------------------- doc reading
 
 
+GATE_RE = r"\s*(?:[-*]\s*)?\**Gate \w+ status:\**"
+HEADING_RE = re.compile(r"^(#{2,6})\s+(.+?)\s*#*\s*$")
+
+
 def sections(text):
-    """`## ` heading text -> the lines under it, up to the next `## ` heading. The header zone is ''."""
-    out, name = {"": []}, ""
+    """Heading text -> the lines under it, up to the next heading of the same or a higher level, at any
+    level from `##` to `######` — a doc that writes `### Cost ledger` is read like one that writes
+    `## Cost ledger`. A deeper heading and its lines also belong to every section that encloses it.
+    The header zone (before the first heading) is ''."""
+    out, open_ = {"": []}, [("", 1)]
     for line in text.splitlines():
-        if line.startswith("## "):
-            name = line[3:].strip()
+        m = HEADING_RE.match(line)
+        if m:
+            level = len(m.group(1))
+            open_ = [(n, lv) for n, lv in open_ if n and lv < level]   # the header zone ends here
+            for name, _ in open_:
+                out[name].append(line)
+            name = m.group(2).strip()
             out.setdefault(name, [])
+            open_.append((name, level))
         else:
-            out[name].append(line)
+            for name, _ in open_:
+                out[name].append(line)
     return out
 
 
@@ -183,8 +199,8 @@ def stats(text, lane=None, session_tokens=None, minutes=None, real=None, mango=N
     files = read_files(review)
     dispatches, tokens, unmeasured = read_ledger(section(secs, "Cost ledger"))
     gates = sum(1 for line in text.splitlines()
-                if re.match(r"\s*-\s*\*\*Gate \w+ status:\*\*\s*cleared\b", line))
-    gate_lines = any(re.match(r"\s*-\s*\*\*Gate \w+ status:\*\*", line) for line in text.splitlines())
+                if re.match(GATE_RE + r"\s*cleared\b", line))
+    gate_lines = any(re.match(GATE_RE, line) for line in text.splitlines())
     raised = read_raised(review)
     if raised is None:
         not_met = "n/a" if lane == "quick" else None

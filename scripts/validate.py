@@ -3821,6 +3821,42 @@ def validate_code_graph_in_lifecycle():
         check(needle in body, f"high-stakes candidates: init's candidate rule must name '{needle}'")
 
 
+def validate_fleet_reads_1_35():
+    """1.35.0: the fleet re-checks high-stakes paths across tickets (N3); the seed never runs git in a slug
+    (N4); the lifecycle passes the project's code-graph mode to check_lines, and the runner can reach the
+    graph (N5); a FLEET ROW count is never a 0 from a missing section (N1)."""
+    plugin = ROOT / "plugins" / "mango"
+    orch = plugin / "skills" / "orchestrate"
+    for name in ("fleet-end.md", "resume.md"):
+        text = (orch / name).read_text(encoding="utf-8")
+        check("mango_sched.py stakes" in text and "re-review before merge" in text,
+              f"fleet high-stakes: orchestrate/{name} must run `mango_sched.py stakes` and list `re-review before merge`")
+    fleet_end = (orch / "fleet-end.md").read_text(encoding="utf-8")
+    check("Never drop or reword a `re-review` line" in fleet_end,
+          "fleet high-stakes: fleet-end must forbid dropping or rewording a `re-review` line")
+    check("never replace it with a count you made" in fleet_end,
+          "fleet row: fleet-end must keep an `unknown:` FLEET ROW field as printed")
+    sched = (plugin / "scripts" / "mango_sched.py").read_text(encoding="utf-8")
+    check("def cmd_stakes" in sched and "import high_stakes" in sched,
+          "fleet high-stakes: mango_sched.py must carry `stakes`, computed by high_stakes.py")
+    check("def unknown_or" in sched, "fleet row: mango_sched.py row must print `unknown` for a missing section")
+    hs_src = (plugin / "scripts" / "high_stakes.py").read_text(encoding="utf-8")
+    check("--glob-ref" in hs_src and "def globs_at_ref" in hs_src,
+          "fleet high-stakes: high_stakes.py must accept --glob-ref")
+    check("disclosure-seed <contract> --repo" in skill_text("autorun"),
+          "disclosure seed: autorun must pass --repo to run_contract.py disclosure-seed")
+    rc_src = (plugin / "scripts" / "run_contract.py").read_text(encoding="utf-8")
+    check("def local_repo" in rc_src, "disclosure seed: run_contract.py must never use a non-directory `repo:` as a path")
+    for skill in ("autorun", "solve", "finalise", "review"):
+        check("--code-graph <config.code_graph.mode>" in skill_text(skill),
+              f"code-graph line: {skill} must pass --code-graph <config.code_graph.mode> to check_lines.py")
+    runner = (plugin / "agents" / "ticket-runner.md").read_text(encoding="utf-8")
+    m = re.search(r"\*\*Code graph\.\*\*(.*?)(?=\n\d+\. )", runner, re.S)
+    body = " ".join(m.group(1).split()) if m else ""
+    for needle in ("code-atlas MCP", "main checkout's index", "build_or_update_index", "code graph: not available"):
+        check(needle in body, f"code-graph line: ticket-runner's Code graph step must name '{needle}'")
+
+
 def validate_code_graph_companion():
     """CA-1: init asks once and never installs; doctor warns, never fails; the example declares the key."""
     plugin = ROOT / "plugins" / "mango"
@@ -4076,6 +4112,7 @@ def main():
     validate_code_graph_companion()
     validate_high_stakes_waiver()
     validate_code_graph_in_lifecycle()
+    validate_fleet_reads_1_35()
     validate_orchestrate()
     validate_doc_consistency()
 

@@ -532,6 +532,13 @@ def bind(text, bindings, phase="gate2"):
 # --------------------------------------------------------------------------- disclosure
 
 
+def local_repo(value):
+    """The header's `repo` as a checkout path, or `.`. The field is free-form and often names the
+    remote (`owner/name`), which git cannot run in: a value that is not an existing directory is never
+    used as one."""
+    return value if value and os.path.isdir(value) else "."
+
+
 def disclosure_seed(header, conditions, contract_path="<contract>", high_stakes=None):
     """The machine-writable floor of DISCLOSURE. Everything else only the agent knows.
 
@@ -596,7 +603,7 @@ def disclosure_seed(header, conditions, contract_path="<contract>", high_stakes=
         "PR is merged, so RECONCILE at close counts it `pending-merge`, never holding. After merging, "
         f"run: git fetch {header.get('remote', 'origin')} && python3 "
         f"{header.get('plugin-path', '<mango>')}/scripts/reconcile.py run {contract_path} "
-        f"--phase post-merge --repo {header.get('repo', '.')} --pr <pr.json> — where <pr.json> is the "
+        f"--phase post-merge --repo {local_repo(header.get('repo'))} --pr <pr.json> — where <pr.json> is the "
         "PR host's view of the merged PR as JSON with state, headRefOid and mergeCommit (with gh: "
         f"gh pr view {header.get('branch', '<branch>')} --json state,headRefOid,mergeCommit > <pr.json>)"
     )
@@ -651,7 +658,7 @@ def main(argv):
             if header.get("reviewer") == "off":
                 import high_stakes as hs   # the one matcher `review` also runs
                 base_sha = header.get("base", "").partition("@")[2] or header.get("base", "")
-                repo = opt("--repo") or header.get("repo") or "."
+                repo = opt("--repo") or local_repo(header.get("repo"))
                 high_stakes = hs.run(repo, base_sha, header.get("branch") or "HEAD", opt("--config"))
             sys.stdout.write(disclosure_seed(header, conditions, contract_path=args[0],
                                              high_stakes=high_stakes))

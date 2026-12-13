@@ -608,6 +608,19 @@ hidden.
 - `gh` is not written into the contract: `pr_host` is the project's. The PR host's view arrives as a
   file, the same way `--prs` reaches the fleet scheduler.
 
+## orchestrate — why the high-stakes check reads the whole fleet (v1.35.0)
+
+- In the fifth fleet, one ticket added a file to `high_stakes_paths`, and another ticket of the same
+  fleet changed that file under `--no-reviewer`. Each ticket's check read its own base, where the glob
+  did not exist yet. Both said 0 matches, no rule was broken, and the change merged with nobody
+  reviewing it. A per-ticket check cannot see a sibling's declaration, so the fleet re-reads it.
+- The same fleet's `FLEET ROW` said `inbox_answers=0` after seven inbox answers: the runners wrote
+  `### Clarifications`, and the reader matched only `## `. A 0 that means "section not found" is the
+  false-green this plugin exists to prevent, so a missing section now prints `unknown`.
+- The code graph was current on the main checkout, but no runner reached it and two of three docs had
+  no `code graph:` line. Nothing checked for the line, so its absence read like a run that did not need
+  the graph.
+
 ## orchestrate — why a squashed base gets a prepared merge, and a pre-history dependency is asked (v1.29.0)
 
 - Three fleets in a row ended with a stacked child PR that conflicted once its parent was squash-merged:

@@ -2768,7 +2768,8 @@ def sched_doc(key, files, gate2=True, park="", extra=""):
             "| Change | File/area | Blast radius (side-effect surface) | Ph2 covered by | k/N |\n"
             "|--------|-----------|------------------------------------|----------------|-----|\n"
             f"{rows}\n\n- **Gate 2 status:** {'cleared' if gate2 else 'waiting on user / cleared'}\n\n"
-            f"## Phase 5 — Finalise\n\n{extra}\n\n## Session status\n\n- **Blocked on:** {park}\n")
+            + ("" if "Clarifications" in extra else "## Clarifications\n\n- none\n\n")
+            + f"## Phase 5 — Finalise\n\n{extra}\n\n## Session status\n\n- **Blocked on:** {park}\n")
 
 
 class SchedRepo:
@@ -3759,6 +3760,181 @@ class TestParkLine(unittest.TestCase):
 
     def test_park_is_never_required(self):
         self.assertIsNone(cl.GRAMMARS["PARK"]["required_at"])
+
+
+# --------------------------------------------------------------------------- 1.35.0
+
+
+class TestHighStakesAcrossTheFleet(unittest.TestCase):
+    """1.35.0 N3 — a sibling ticket can declare a high-stakes glob that this ticket's change falls under;
+    `--glob-ref` reads it, and `mango_sched.py stakes` flags a PR whose reviewer was waived."""
+
+    def _fleet(self, seat):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["`.harness.json`"], branch="feat/PROJ-1-x")
+        wt1 = os.path.join(r.dir, ".worktrees", "PROJ-1")
+        Path(wt1, ".harness.json").write_text(
+            json.dumps({**SCHED_HARNESS, "high_stakes_paths": ["src/store.py"]}), encoding="utf-8")
+        git(wt1, "add", ".harness.json")
+        git(wt1, "commit", "-q", "-m", "declare store.py high-stakes")
+        r.plan_doc("PROJ-2", ["`src/store.py`"], branch="feat/PROJ-2-y", extra=f"`REVIEWER: {seat}`")
+        wt2 = os.path.join(r.dir, ".worktrees", "PROJ-2")
+        os.makedirs(os.path.join(wt2, "src"), exist_ok=True)
+        Path(wt2, "src", "store.py").write_text("x = 1\n", encoding="utf-8")
+        git(wt2, "add", "src/store.py")
+        git(wt2, "commit", "-q", "-m", "change store.py")
+        prs = [{"number": 7, "state": "OPEN", "headRefName": "feat/PROJ-1-x", "baseRefName": "main"},
+               {"number": 8, "state": "OPEN", "headRefName": "feat/PROJ-2-y", "baseRefName": "main"}]
+        return r, prs
+
+    def test_the_base_alone_sees_nothing_and_a_sibling_ref_adds_its_glob(self):
+        r, _ = self._fleet("OFF (--no-reviewer)")
+        code, lines = hs.run(r.dir, "main", "feat/PROJ-2-y")
+        self.assertEqual(code, hs.EXIT_NONE, lines)
+        code, lines = hs.run(r.dir, "main", "feat/PROJ-2-y", None, ["main", "feat/PROJ-1-x"])
+        self.assertEqual(code, hs.EXIT_MATCH, lines)
+        self.assertIn("  - src/store.py (src/store.py)", lines)
+        self.assertIn("(globs: the config + 2 ref(s))", lines[0])
+
+    def test_a_ref_git_cannot_read_is_could_not_run_never_zero(self):
+        r, _ = self._fleet("OFF (--no-reviewer)")
+        code, lines = hs.run(r.dir, "main", "feat/PROJ-2-y", None, ["no-such-branch"])
+        self.assertEqual(code, hs.EXIT_COULD_NOT_RUN, lines)
+        self.assertIn("could-not-run", lines[0])
+
+    def test_a_ref_with_a_malformed_config_is_could_not_run(self):
+        r, _ = self._fleet("OFF (--no-reviewer)")
+        wt1 = os.path.join(r.dir, ".worktrees", "PROJ-1")
+        Path(wt1, ".harness.json").write_text("{ not json", encoding="utf-8")
+        git(wt1, "commit", "-q", "-am", "break it")
+        code, lines = hs.run(r.dir, "main", "feat/PROJ-2-y", None, ["feat/PROJ-1-x"])
+        self.assertEqual(code, hs.EXIT_COULD_NOT_RUN, lines)
+
+    def test_stakes_flags_a_waived_reviewer_on_a_sibling_declared_path(self):
+        r, prs = self._fleet("OFF (--no-reviewer)")
+        out, code = r.run("stakes", prs=prs)
+        self.assertEqual(code, 0, out)
+        self.assertIn("STAKES: PROJ-2 | re-review | reviewer waived | src/store.py (src/store.py)", out)
+        self.assertIn("STAKES: PROJ-1 | ok |", out)
+        self.assertIn("STAKES: 1 PR(s) to re-review before merge", out)
+
+    def test_stakes_reads_a_reviewer_that_ran_and_an_accepted_waiver(self):
+        r, prs = self._fleet("ON")
+        out, _ = r.run("stakes", prs=prs)
+        self.assertIn("STAKES: PROJ-2 | reviewed |", out)
+        self.assertIn("STAKES: 0 PR(s) to re-review before merge", out)
+        r, prs = self._fleet("OFF (--no-reviewer --accept-high-stakes)")
+        out, _ = r.run("stakes", prs=prs)
+        self.assertIn("STAKES: PROJ-2 | accepted | --accept-high-stakes: src/store.py", out)
+
+    def test_stakes_treats_an_unrecorded_seat_as_waived(self):
+        r, prs = self._fleet("ON")
+        doc = Path(r.dir, ".worktrees", "PROJ-2", "docs", "tickets", "PROJ-2.work.md")
+        doc.write_text(doc.read_text(encoding="utf-8").replace("`REVIEWER: ON`", ""), encoding="utf-8")
+        out, _ = r.run("stakes", prs=prs)
+        self.assertIn("STAKES: PROJ-2 | re-review | reviewer state not recorded |", out)
+
+
+class TestHeadingDepth(unittest.TestCase):
+    """1.35.0 N1 — a doc that writes its sections as `###` is read like one that writes `##`, and a count
+    whose section is missing prints `unknown`, never a silent 0."""
+
+    def test_doc_section_reads_any_heading_level_and_stops_at_its_own_level(self):
+        doc = "## Session status\nx\n### Clarifications\n- a, by human (inbox answer)\n## Decision log\ny\n"
+        self.assertEqual(ms.doc_section(doc, "Clarifications"), "\n- a, by human (inbox answer)\n")
+        self.assertIn("### Clarifications", ms.doc_section(doc, "Session status"))
+        self.assertNotIn("Decision log", ms.doc_section(doc, "Session status"))
+
+    def test_fleet_row_counts_an_h3_clarifications_section(self):
+        r = SchedRepo(self, {"PROJ-1": []})
+        r.plan_doc("PROJ-1", ["a.py"], extra="### Clarifications\n\n- W1 → yes, by human (inbox answer)\n")
+        out, code = r.run("row", "--started", "2026-11-28T01:00:00Z", "--now", "2026-11-28T02:00:00Z", prs=[])
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.strip().endswith("inbox_answers=1"), out)
+
+    def test_fleet_row_prints_unknown_when_a_doc_has_no_clarifications_section(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        r.plan_doc("PROJ-1", ["a.py"])
+        r.plan_doc("PROJ-2", ["b.py"], extra="Clarifications live elsewhere")
+        out, _ = r.run("row", "--started", "2026-11-28T01:00:00Z", "--now", "2026-11-28T02:00:00Z", prs=[])
+        self.assertIn("inbox_answers=unknown:no-Clarifications-section-in-1-doc(s)", out)
+        self.assertNotIn("inbox_answers=0", out)
+        self.assertNotIn("PROJ-", out, "counts only, never a key")
+
+    def test_ticket_stats_reads_an_h3_cost_ledger_and_plain_gate_lines(self):
+        doc = stats_doc()
+        h3 = re.sub(r"^## ", "### ", doc, flags=re.M)
+        self.assertEqual(ticket_stats.stats(h3)[0]["dispatches"], ticket_stats.stats(doc)[0]["dispatches"])
+        self.assertEqual(ticket_stats.stats(h3)[0]["dispatch_tokens"],
+                         ticket_stats.stats(doc)[0]["dispatch_tokens"])
+        plain = doc.replace("**Gate ", "Gate ").replace(" status:**", " status:")
+        self.assertEqual(ticket_stats.stats(plain)[0]["gates"], ticket_stats.stats(doc)[0]["gates"])
+
+    def test_a_nested_section_keeps_its_lines_in_the_enclosing_section(self):
+        secs = ticket_stats.sections("hdr\n## A\na1\n### B\nb1\n## C\nc1\n")
+        self.assertEqual(secs[""], ["hdr"])
+        self.assertEqual(secs["A"], ["a1", "### B", "b1"])
+        self.assertEqual(secs["B"], ["b1"])
+        self.assertEqual(secs["C"], ["c1"])
+
+
+class TestDisclosureSeedRepo(unittest.TestCase):
+    """1.35.0 N4 — the contract's `repo:` field often names the remote; it is never used as a path."""
+
+    def test_a_remote_slug_is_not_a_checkout(self):
+        self.assertEqual(rc.local_repo("owner/name"), ".")
+        self.assertEqual(rc.local_repo(None), ".")
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(rc.local_repo(tmp), tmp)
+
+    def test_the_post_merge_command_never_names_a_slug_as_repo(self):
+        text = contract().replace("  repo: /repo\n", "  repo: owner/name\n")
+        header, conditions = rc.parse(text)
+        seed = rc.disclosure_seed(header, conditions)
+        self.assertNotIn("--repo owner/name", seed)
+        self.assertIn("--phase post-merge --repo . --pr", seed)
+
+
+class TestCodeGraphLine(unittest.TestCase):
+    """1.35.0 N5 — with `--code-graph recommended`, a full-lane doc from analysis on carries a
+    `code graph:` line that cites a query or says why the graph was not available."""
+
+    def run_check(self, body, phase="analysis", mode="recommended", tier=None):
+        return cl.check_code_graph(body, phase, tier, mode)
+
+    def test_absent_is_missing_and_fails_the_doc(self):
+        line, details, req, missing, fails = self.run_check("## Phase 1\n\nnothing\n")
+        self.assertEqual((req, missing, fails), (1, 1, 0))
+        self.assertTrue(any("MISSING code graph" in d for d in details))
+        lines, status = cl.check_doc("**TIER:** full\n\n## Phase 1\n", phase="analysis", code_graph="recommended")
+        self.assertEqual(status, 2)
+
+    def test_a_cited_query_or_a_reason_passes(self):
+        _, _, _, missing, fails = self.run_check("code graph: find_callers `parse` — src/a.py:10\n")
+        self.assertEqual((missing, fails), (0, 0))
+        _, _, _, missing, fails = self.run_check("- code graph: not available — index reports 0 files\n")
+        self.assertEqual((missing, fails), (0, 0))
+
+    def test_a_line_with_neither_fails(self):
+        _, details, _, missing, fails = self.run_check("- code graph: looked around\n")
+        self.assertEqual((missing, fails), (0, 1))
+        _, _, _, _, fails = self.run_check("code graph: not available\n")
+        self.assertEqual(fails, 1, "a bare `not available` gives no reason")
+
+    def test_not_required_off_before_analysis_or_on_the_lite_lane(self):
+        for kw in ({"mode": "off"}, {"phase": "refine"}, {"tier": "lite"}):
+            _, _, req, missing, _ = self.run_check("nothing\n", **kw)
+            self.assertEqual((req, missing), (0, 0), kw)
+        self.assertEqual(cl.check_code_graph("x", "analysis", None, None), ("", [], 0, 0, 0))
+
+    def test_the_cli_rejects_an_unknown_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = Path(tmp) / "d.md"
+            doc.write_text("x\n", encoding="utf-8")
+            out = subprocess.run([sys.executable, str(SCRIPTS / "check_lines.py"), "check", str(doc),
+                                  "--phase", "analysis", "--code-graph", "yes"],
+                                 capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(out.returncode, 1, out.stdout)
 
 
 if __name__ == "__main__":

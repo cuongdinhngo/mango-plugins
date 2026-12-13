@@ -21,6 +21,11 @@ happen next. The skill performs every action. The same repo state gives byte-ide
                                                    (`allow_squash_merge`, `allow_rebase_merge`,
                                                    `allow_merge_commit`), fetched by the caller
   recheck  --tickets K… [--prs FILE] [--default B] for each open PR, the files `main` changed that it also touches
+  stakes   --tickets K… [--prs FILE] [--default B] for each open PR, `high_stakes.py` over its diff with the
+                                                   globs of the checkout, the default branch and every
+                                                   other fleet ticket's branch; a match or could-not-run on a
+                                                   PR whose reviewer was waived (or is not recorded) prints
+                                                   `re-review` — merge it only after a reviewer ran
   collect  --tickets K… [--prs FILE]               the deferred bookkeeping blocks of merged tickets, in merge
                                                    order; a block already in the checkout's file is skipped; a
                                                    block or target file holding binary content is refused (exit 2)
@@ -82,6 +87,7 @@ PARK_RE = re.compile(r"PARK:\s*(" + "|".join(PARK_REASONS) + r")\s*\|\s*(\d+)\s+
                      r"\s*at\s+(\S+)")
 DEFERRED_RE = re.compile(r"^```deferred[ \t]+(\S+)[ \t]*\n(.*?)^```[ \t]*$", re.M | re.S)
 INBOX_ANSWER_RE = re.compile(r"by human \(inbox answer")
+REVIEWER_RE = re.compile(r"REVIEWER:\s*(ON|OFF)\b([^\n]*)")
 BINARY_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 DEFAULTS = {"k_build": 2, "k_plan": 3, "mergeable_globs": [], "deferred_files": [], "serial_classes": {},
             "worktree_dir": ".worktrees", "max_stack_depth": 3}
@@ -199,8 +205,19 @@ def as_list(val):
 
 
 def doc_section(text, heading):
-    m = re.search(rf"^##\s+{re.escape(heading)}\b.*?$(.*?)(?=^##\s|\Z)", text or "", re.M | re.S)
-    return m.group(1) if m else ""
+    """The body under a heading at any level from `##` to `######`, up to the next heading of the same
+    or a higher level. A doc that writes `### Clarifications` is read like `## Clarifications`."""
+    text = text or ""
+    m = re.search(rf"^(#{{2,6}})\s+{re.escape(heading)}\b.*?$", text, re.M)
+    if not m:
+        return ""
+    rest = text[m.end():]
+    end = re.search(rf"^#{{1,{len(m.group(1))}}}\s", rest, re.M)
+    return rest[:end.start()] if end else rest
+
+
+def has_section(text, heading):
+    return re.search(rf"^#{{2,6}}\s+{re.escape(heading)}\b", text or "", re.M) is not None
 
 
 def working_doc(text):
@@ -208,6 +225,16 @@ def working_doc(text):
     if text and MANGO_SEPARATOR in text:
         return text.split(MANGO_SEPARATOR, 1)[1]
     return text or ""
+
+
+def reviewer_of(doc):
+    """`on`, `off`, `off-accepted` (`--accept-high-stakes`), or None when the doc records no seat state."""
+    m = REVIEWER_RE.search(doc or "")
+    if not m:
+        return None
+    if m.group(1) == "ON":
+        return "on"
+    return "off-accepted" if "--accept-high-stakes" in m.group(2) else "off"
 
 
 def park_of(doc):
@@ -373,6 +400,7 @@ def observe(repo, keys, prs, running, overrides):
             "touches": [repo_path(t) for t in as_list(fm.get("touches"))], "worktree": has_wt, "branch": branch or None,
             "park": park_of(doc) if doc else None, "gate2": gate2_cleared(doc) if doc else False,
             "reviewed": bool(re.search(r"Reviewed at\s+`?[0-9a-f]{7,40}", doc or "")),
+            "reviewer": reviewer_of(doc),
             "paths": paths, "paths_why": why,
             "pr": {"number": pr.get("number"), "state": str(pr.get("state", "")).upper(),
                    "base": pr.get("baseRefName"), "head": pr.get("headRefName")} if pr else None,
@@ -1076,6 +1104,41 @@ def cmd_recheck(S, repo, default):
     return 0
 
 
+def cmd_stakes(S, repo, default):
+    """The high-stakes check read across the fleet: a sibling may declare a glob that this PR's change
+    falls under, which neither this ticket's base nor its own review saw."""
+    import high_stakes as hs   # the one matcher `review` also runs
+    st = derive(S)
+    ref = main_ref(repo, default)
+    T = S["tickets"]
+    flagged = 0
+    for k in S["order"]:
+        t = T[k]
+        if st[k] not in ("PR_OPEN", "PARKED") or not t["pr"] or t["pr"]["state"] != "OPEN" or not t["branch"]:
+            continue
+        pbase = t["pr"].get("base") or default
+        base = ref if pbase == default else (
+            f"origin/{pbase}" if git(repo, "rev-parse", "--verify", "--quiet", f"origin/{pbase}")[0] == 0 else pbase)
+        refs = [ref] + [T[j]["branch"] for j in S["order"] if j != k and T[j]["branch"]]
+        code, lines = hs.run(repo, base, t["branch"], None, refs)
+        paths = [ln.strip()[2:] for ln in lines[1:]]
+        seat = t["reviewer"]
+        if code == hs.EXIT_NONE:
+            verdict, why = "ok", "0 changed path(s) match"
+        elif seat == "on":
+            verdict, why = "reviewed", f"{len(paths)} high-stakes path(s), the reviewer ran"
+        elif seat == "off-accepted" and code == hs.EXIT_MATCH:
+            verdict, why = "accepted", f"--accept-high-stakes: {', '.join(paths[:3])}"
+        else:
+            flagged += 1
+            what = ", ".join(paths[:3]) if code == hs.EXIT_MATCH else lines[0].split("—", 1)[-1].strip()
+            seat_txt = "reviewer waived" if seat in ("off", "off-accepted") else "reviewer state not recorded"
+            verdict, why = "re-review", f"{seat_txt} | {what}"
+        print(f"STAKES: {k} | {verdict} | {why}")
+    print(f"STAKES: {flagged} PR(s) to re-review before merge")
+    return 0
+
+
 def cmd_collect(S, repo):
     st = derive(S)
     _, _, bl, deps = plan(S)
@@ -1136,6 +1199,12 @@ def when(text):
     return dt.timestamp()
 
 
+def unknown_or(count, missing, section):
+    """A count read from one section of every doc — `unknown` naming the section and how many docs lack
+    it, never a 0 that only means the section was not found."""
+    return count if not missing else f"unknown:no-{section}-section-in-{missing}-doc(s)"
+
+
 def cmd_row(S, repo, o):
     """`FLEET ROW:` — counts only. Minutes are measured from the start the caller recorded; a start that
     cannot be read refuses the line rather than printing an estimate."""
@@ -1153,21 +1222,24 @@ def cmd_row(S, repo, o):
             reason = T[k]["park"]["reason"]
             parks[reason] = parks.get(reason, 0) + 1
     cfg = load_config(repo)
-    blocks = answers = 0
+    blocks = answers = no_phase5 = no_clar = 0
     for k in S["order"]:
         root = os.path.join(repo, S["orch"]["worktree_dir"], k) if T[k]["worktree"] else repo
         doc = read_text(os.path.join(root, cfg["work_dir"], f"{k}.work.md"))
         if doc is None:
             tf = ticket_file(root, cfg["tickets_dir"], k)
             doc = working_doc(read_text(tf) if tf else "")
+        no_phase5 += not has_section(doc, "Phase 5")
+        no_clar += not has_section(doc, "Clarifications")
         blocks += len(DEFERRED_RE.findall(doc_section(doc, "Phase 5")))
         answers += sum(1 for ln in doc_section(doc, "Clarifications").splitlines() if INBOX_ANSWER_RE.search(ln))
     pr = sum(1 for k in T if T[k]["pr"] and T[k]["pr"]["state"] in ("OPEN", "MERGED"))
     print(f"FLEET ROW: tickets={len(T)} pr={pr} parked={sum(parks.values())} failed={o['failed']} "
           f"minutes={int((now - start) // 60)} runners={o['runners'] if o['runners'] is not None else 'unmeasured'} "
           f"runner_tokens=unmeasured "
-          f"parks={','.join(f'{r}:{n}' for r, n in sorted(parks.items())) or 'none'} deferred_blocks={blocks} "
-          f"inbox_answers={answers}")
+          f"parks={','.join(f'{r}:{n}' for r, n in sorted(parks.items())) or 'none'} "
+          f"deferred_blocks={unknown_or(blocks, no_phase5, 'Phase-5')} "
+          f"inbox_answers={unknown_or(answers, no_clar, 'Clarifications')}")
     return 0
 
 
@@ -1249,7 +1321,7 @@ def main(argv):
     except (SystemExit, IndexError, ValueError) as exc:
         print(f"mango_sched: usage error — {exc}", file=sys.stderr)
         return 1
-    if cmd not in ("plan", "explain", "order", "waves", "recheck", "collect", "row", "changelist"):
+    if cmd not in ("plan", "explain", "order", "waves", "recheck", "stakes", "collect", "row", "changelist"):
         print(f"mango_sched: unknown subcommand '{cmd}'", file=sys.stderr)
         return 1
     if cmd == "changelist":
@@ -1299,6 +1371,8 @@ def main(argv):
             return cmd_row(S, os.path.abspath(o["repo"]), o)
         if cmd == "recheck":
             return cmd_recheck(S, o["repo"], o["default"])
+        if cmd == "stakes":
+            return cmd_stakes(S, os.path.abspath(o["repo"]), o["default"])
         return cmd_collect(S, o["repo"])
     except Refused as exc:
         print(f"mango_sched: REFUSED — {exc}")

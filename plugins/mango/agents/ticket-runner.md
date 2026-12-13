@@ -30,16 +30,19 @@ SEATS <seat flags or none> · DEFER <comma-separated globs or none>
    by the PID you recorded (`kill -0 <pid>`), never `pgrep -f`.
 4. Follow `autorun` to its end. When it stops, it has written a `PARK:` line under the working doc's
    `## Session status`; you add nothing to it.
-5. **STAGE plan, before `g2`:** `python3 <mango>/scripts/mango_sched.py changelist --doc <working doc>`
+5. **Code graph.** Query the code-atlas MCP tools: they answer from the main checkout's index (the
+   default branch, not this worktree). Never run `build_or_update_index` or the `code-atlas` command.
+   No tool, or 0 files indexed → `code graph: not available — <reason>`.
+6. **STAGE plan, before `g2`:** `python3 <mango>/scripts/mango_sched.py changelist --doc <working doc>`
    must print `CHANGE LIST: readable`. Otherwise reshape the Gate-2 table — label `Smallest change-list`,
    a `File/area` column, one path per cell — keeping its files, and rerun.
-6. **Before the `RUNNER:` line**, stop every background shell and agent you started that still runs.
+7. **Before the `RUNNER:` line**, stop every background shell and agent you started that still runs.
 
 ## Never
 
 - ask the user anything — a question becomes a park, and `autorun` writes it;
 - merge, force-push, rebase a pushed branch, or push any branch but this ticket's own;
-- read, write or run anything in another ticket's worktree, or in the main checkout;
+- read, write or run anything in another ticket's worktree, or in the main checkout (but step 5);
 - edit another ticket's working doc, even on a stacked branch;
 - write an absolute path (`<WORKTREE>`, a home directory) into a tracked file — paths are repo-relative;
 - edit a file that matches DEFER — `autorun` writes the change as a deferred block instead;

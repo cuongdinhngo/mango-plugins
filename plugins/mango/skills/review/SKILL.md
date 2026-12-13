@@ -182,11 +182,11 @@ concluding "no changes"*. An empty range is a reason to look harder, never a no-
    fine. **The one exception is a block that declares `(pre-change)`** — the baseline, the blast-radius
    trace, the fails-without run: it is accepted only when its SHA is the commit the branch was cut
    from, which you pass as `--base`; naming any other tree it is refused like stale evidence. The
-   harness reads this axis for you:
+   harness reads this axis:
 
    ```
    python3 <mango>/scripts/check_lines.py check <work-doc> --phase review --tree $(git rev-parse HEAD) \
-       --base $(git merge-base HEAD <default branch>)
+       --base $(git merge-base HEAD <default branch>) [--code-graph <config.code_graph.mode>]
    ```
 
    **Its exit status IS the verdict** — `2` includes evidence from another tree, `3` includes evidence

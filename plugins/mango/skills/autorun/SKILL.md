@@ -171,7 +171,7 @@ over the working doc — never your own reading of the line:
 ```
 python3 <mango>/scripts/check_lines.py check <work-doc> --phase <the phase just finished> \
     --tree <tree under review> --base $(git merge-base HEAD <default branch>) \
-    [--size-budget <config.doc_size_budget>]
+    [--size-budget <config.doc_size_budget>] [--code-graph <config.code_graph.mode>]
 ```
 
 **Its exit status IS the verdict.** `0` clean · `2` a line FAILED its canonical grammar, a required line
@@ -180,11 +180,11 @@ the one under review** — **the gate does not close** · `3` nothing failed but
 checkable** (a counted line mango ships no grammar for, an undeclared phase, an unreadable doc, or
 **evidence whose tree could not be established** — `provenance-unknown`) — **UNVERIFIED, not clean.**
 
-Quote the counted lines the script printed; do **not**
+Quote the script's counted lines; do **not**
 restate them in your own words, do **not** re-type a line it rejected, and do **not** announce a gate
-passed. **If the script itself cannot run** (no `python3`, the path unresolvable), say so plainly, record
+passed. **If the script itself cannot run** (no `python3`, the path unresolvable), say so, record
 `check-lines: could-not-run` alongside the run's other unverified items, fall back to reading the line
-against its shipped grammar, and **do not claim to have checked** — the checker's own absence never
+against its grammar, and **do not claim to have checked** — its absence never
 blocks the run and never reads as clean.
 
 **`--tree` names the tree under review**: `$(git rev-parse HEAD)` through review, and from finalise on
@@ -356,7 +356,7 @@ condition holds, that check prints `DONE` and the command that removes the contr
 Seed it from the contract, then append:
 
 ```
-python3 <mango>/scripts/run_contract.py disclosure-seed <contract>
+python3 <mango>/scripts/run_contract.py disclosure-seed <contract> --repo <the run's checkout>
 ```
 
 **Write it at the top of the PR body (below a `Stacked on` line) and under the working doc's `## Phase 5` heading — never as a
