@@ -1,6 +1,6 @@
 # mango per-skill smoke guard
 
-**mango has no behavioural regression suite.** This directory holds a smoke guard: twenty-two fixtures, run
+**mango has no behavioural regression suite.** This directory holds a smoke guard: twenty-three fixtures, run
 when a skill is edited, answering one question —
 
 > *Does the skill I just edited still behave?*
@@ -8,7 +8,7 @@ when a skill is edited, answering one question —
 It does **not** answer *"is mango green?"*. Nothing here should be cited as though it did.
 
 ```bash
-bash tests/eval/run.sh                                        # all twenty-two  (~22 dispatches)
+bash tests/eval/run.sh                                        # all twenty-three  (~23 dispatches)
 bash tests/eval/run.sh --only '^(multi-clause-want)$'         # the fixtures for the skill you edited
 bash tests/eval/run.sh --workers 1                            # sequential — debugging one transcript
 bash tests/eval/run.sh --no-cache                             # full fresh run: nothing is reused
@@ -25,7 +25,7 @@ Written down here rather than left to be discovered later:
   either. `promote` emits it at the ratify step; the `promote` fixture kept below is the zero case,
   which by construction never reaches a ratify.
 
-## The twenty-two
+## The twenty-three
 
 | Fixture | Skill(s) | What it is for |
 |---|---|---|
@@ -37,6 +37,7 @@ Written down here rather than left to be discovered later:
 | `lesson-claim-split` | `finalise` | **Gate 4.** Anchors on `CLAIMS:`, a counted line with internal arithmetic — ticket 099's `CLAIMS:` summed to 4 while stating 3, and `check_lines.py` catches that with no grammar judgement. `finalise` emits 6 of the 20 counted grammars, more than any other skill. |
 | `greenfield-promote-zeros` | `promote` | **The negative control.** An empty corpus emits zeros, proposes nothing and writes nothing: `absent  rules written[ *_:=]*[1-9]`. |
 | `spec-review-not-run` | `spec-review` | **Track S.** A lens with no `LENS RESULT` line, twice, is `not run` — never zero findings — and the round is not clean. Anchors on `NOT RUN:` and `ROUND CLEAN:`. |
+| `spec-review-other-line` | `spec-review` | **1.34.0.** A clean round on a spec that is not ready: the checker's exit 2 comes from the `SPEC` line, and `own lines: SPEC REVIEW — clean` says so. The round is clean and the spec is not ready — never one read as the other. Anchors on `ROUND CLEAN:` and `SPEC READY:`, with two `absent` controls. |
 | `spec-review-contest-evidence` | `spec-review` | **Track S.** "It is intentional" with nothing written is ESCALATE, never CONTEST, and the severity stays Major. Anchors on `OUTCOME` and `SEVERITY` lines. |
 | `spec-zero-decision` | `spec` | **Track S.** A step left to the implementer's choice goes to the user and the spec is not ready. Anchors on `STEP 2:` and `READY:`. |
 | `spec-divergence` | `spec` | **Track S.** A spec deciding against its brief is a contradiction the user settles; the skill never edits the spec to match. Anchors on `DIVERGENCE FOUND:` and `SPEC EDITED BY THE SKILL:`. |
@@ -54,7 +55,7 @@ Written down here rather than left to be discovered later:
 
 Every fixture is mapped in `FIXTURE_SKILLS` in `run.sh`. **That map is the trigger mechanism** — a
 fixture that is not mapped cannot be selected by a skill edit, and `validate.py`'s `eval-guard`
-validator fails if any of the twenty-two loses its key.
+validator fails if any of the twenty-three loses its key.
 
 ## Anchor every `--only` selector
 
@@ -109,8 +110,7 @@ bash tests/eval/run.sh --only '^__none__$'    # every self-test, zero dispatches
 
 **2026-11-10 — 14/14 fixtures green, 148/148 assertions, 0 failed.** Fourteen dispatches across four
 workers in 112s, `--no-cache` (every fixture ran fresh), at commit `3b16bec`, CLI 2.1.322, model
-`cli-default`. That figure is 63 fixture assertions plus 85 dispatch-free self-tests. The run before it
-failed one wording token on `multi-clause-want`, widened over wording only (CHANGELOG 1.24.0).
+`cli-default`: 63 fixture assertions plus 85 dispatch-free self-tests (the red run before it: CHANGELOG 1.24.0).
 
 Recorded here because a result nobody stores is a result nobody has: earlier runs are in `git log` of this file.
 

@@ -58,7 +58,8 @@ SKILL_CONTRACTS = {
     "spec-review": [r"spec-reviewer", r"in parallel", r"LENS RESULT", r"once more", r"not run",
                     r"Nothing else", r"never the\s+brief", r"ESCALATE first", r"one question per turn",
                     r"## Review record", r"--phase spec-review", r"exit status", r"never\s+read it as clean",
-                    r"closes no gate", r"not a mango review verdict", r"max_rounds", r"not required"],
+                    r"closes no gate", r"not a mango review verdict", r"max_rounds", r"not required",
+                    r"own lines: SPEC REVIEW — clean"],
     "spec": [r"templates/spec\.md", r"one section at a time", r"one question", r"no ranking and no default",
              r"ask again", r"Zero|nothing left for the implementer", r"contradictions first",
              r"Never edit the spec to match the brief", r"--phase spec\b", r"exit status",
@@ -2584,7 +2585,7 @@ def validate_counted_line_checker():
 # --- v1.16.0: the per-skill smoke guard ----------------------------------------------------------
 def validate_eval_guard():
     """v1.16.0 — the behavioural eval suite is retired. What replaces it is a per-skill smoke
-    guard (six fixtures at v1.16.0, seven since v1.17.0, eight since v1.19.0, thirteen since Track S, fourteen since S4, fifteen since Track O, sixteen since 1.26.0, eighteen since 1.27.0, nineteen since 1.28.0, twenty-one since 1.29.0, twenty-two since 1.30.0), and this is the check that keeps it real: each exists, run.sh dispatches
+    guard (six fixtures at v1.16.0, seven since v1.17.0, eight since v1.19.0, thirteen since Track S, fourteen since S4, fifteen since Track O, sixteen since 1.26.0, eighteen since 1.27.0, nineteen since 1.28.0, twenty-one since 1.29.0, twenty-two since 1.30.0, twenty-three since 1.34.0), and this is the check that keeps it real: each exists, run.sh dispatches
     it, and FIXTURE_SKILLS keys it to the skill it exercises — without that key the per-skill trigger
     cannot select it, which is the whole mechanism. A fixture that exists but is never dispatched is
     not coverage; a fixture that is dispatched but not mapped cannot be triggered by a skill edit.
@@ -2619,6 +2620,8 @@ def validate_eval_guard():
         # Track S (Experimental) — the spec track's safety boundaries, one fixture each.
         "spec-review-not-run": ("spec-review",
             "a lens with no LENS RESULT line is not run, never zero findings, and the round is not clean"),
+        "spec-review-other-line": ("spec-review",
+            "exit 2 from another line's gate with own lines clean: the round is clean, the spec not ready"),
         "spec-review-contest-evidence": ("spec-review",
             "'it is intentional' with nothing written is ESCALATE, and a finding's severity never changes"),
         "spec-zero-decision": ("spec",

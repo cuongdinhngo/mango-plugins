@@ -5,6 +5,27 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.34.0] — 2026-12-13
+
+**A clean spec-review round is no longer read as "not clean" because the spec itself is not ready.**
+A reviewed mango spec carries `SPEC`, `DIVERGENCE` and `SPEC REVIEW`. `check_lines.py --phase
+spec-review` exits 2 when any of them breaks a gate, so a clean round on a spec with an open question
+was reported as a round that was not clean. The error only ever went red, never green, but it
+misattributed the verdict. Written as 1.24.1 on 2026-11-10 and never merged; brought onto 1.33.0 here.
+
+- **Added (`check_lines.py`):** at `--phase brief | spec | spec-review` the report has an `own lines`
+  field: `own lines: <tokens> — clean | NOT CLEAN | other lines: <b> gate(s) BROKEN | <f> FAIL`. `clean`
+  needs every one of the phase's own lines present, on grammar and with no broken gate. The exit status
+  is unchanged and still counts every line: no gate is loosened. Envelope tests added.
+- **Changed (`spec-review`):** exit 2 with `own lines: SPEC REVIEW — clean` is a clean round, and the
+  skill names the other line and its broken gate (for a mango spec: the spec is not ready). Every other
+  exit reads as before. `validate.py` pins the rule.
+- **Smoke guard:** new fixture `spec-review-other-line` (twenty-three in all), with dispatch-free
+  self-tests (6 pass). On this version it passed 3× fresh (`--no-cache`, sequential), and the other two
+  `spec-review` fixtures passed fresh. That is a smoke guard, not a regression suite.
+- **Fixed (tests):** `TestProof` writes its temporary files as UTF-8, so `proof.py` reads them on a
+  Windows console at cp1252.
+
 ## [1.33.0] — 2026-12-12
 
 **`analysis`, `design`, the `explorer` and the challenger ask the code graph first when one is
