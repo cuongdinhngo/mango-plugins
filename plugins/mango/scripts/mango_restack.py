@@ -16,14 +16,27 @@ MERGED and its last commit (`headRefOid` in FILE) is not on the default branch, 
   RESTACK: <KEY> | not-prepared | <reason>                            a human merges, as before
   RESTACK: <KEY> | not-needed | <reason>                              a plain merge applies
 
-It writes git OBJECTS only (`merge-tree --write-tree`, `commit-tree`): never a ref, a worktree, a file or
-a push. The commit's dates are the later of its parents', so the same repo state prints the same sha.
+For each open PR on the default branch whose merge with the default branch conflicts, it prints one line:
+
+  BOOKKEEPING: <KEY> | prepared | <sha> | a fast-forward of <branch>: …   one merge commit — parents: the
+                                                                          branch head and the default
+                                                                          branch; every conflict lies in an
+                                                                          `orchestrate.mergeable_globs` file
+                                                                          and only adds lines on both sides,
+                                                                          so both are kept (the default
+                                                                          branch's lines first)
+  BOOKKEEPING: <KEY> | not-prepared | <reason>                            a human merges, as before
+
+It writes git OBJECTS only (`merge-tree --write-tree`, `merge-file --object-id`, `mktree`, `commit-tree`):
+never a ref, a worktree, a file or a push. The commit's dates
+are the later of its parents', so the same repo state prints the same sha.
 
 Exit codes: 0 ok · 2 refused · 3 not checkable · 1 usage — as `mango_sched.py`.
 """
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -94,9 +107,7 @@ def restack_one(S, repo, default, ref, k, t):
         both = sorted({f for f in moved.split("\0") if f} & {f for f in mine.split("\0") if f})[:3]
         return (f"not-prepared | {ref} also changed {', '.join(both) or 'a file it touches'} — the replayed "
                 f"patch differs from its own; a human merges")
-    _, when = git(repo, "log", "-1", "--format=%ct", head)
-    _, when_ref = git(repo, "log", "-1", "--format=%ct", ref)
-    stamp = f"{max(int(when.strip() or 0), int(when_ref.strip() or 0))} +0000"
+    stamp = stamp_of(repo, head, ref)
     _, ref_sha = git(repo, "rev-parse", ref)
     msg = (f"Merge {ref} into {branch}\n\n{base} (#{n}) was squash-merged; this replays {branch}'s own "
            f"change on {ref}.")
@@ -111,6 +122,111 @@ def restack_one(S, repo, default, ref, k, t):
             f"replayed on {ref}, same patch{retarget}")
 
 
+CONFLICT_RE = re.compile(r"^<{7}[^\n]*\n(.*?)^\|{7}[^\n]*\n(.*?)^={7}\n(.*?)^>{7}[^\n]*$", re.M | re.S)
+
+
+def stamp_of(repo, head, ref):
+    _, when = git(repo, "log", "-1", "--format=%ct", head)
+    _, when_ref = git(repo, "log", "-1", "--format=%ct", ref)
+    return f"{max(int(when.strip() or 0), int(when_ref.strip() or 0))} +0000"
+
+
+def blob_of(repo, rev, path):
+    """The blob id of <rev>:<path>, or None when the path is absent there."""
+    code, out, _ = git_io(repo, "rev-parse", "--verify", "--quiet", f"{rev}:{path}")
+    return out.strip() if code == 0 else None
+
+
+def union_blob(repo, base, ours, theirs):
+    """`(blob id, None)` when every conflict only adds lines on both sides (its base part is empty), both
+    sides kept — `ours` first — and written as one blob object; else `(None, reason)`."""
+    code, out, _ = git_io(repo, "merge-file", "-p", "--diff3", "--object-id", ours, base, theirs)
+    if code < 0 or code > 127:
+        return None, "git merge-file --object-id failed (git 2.44+ needed, or a binary file)"
+    hunks = CONFLICT_RE.findall(out)
+    if code > 0 and (not hunks or any(h[1].strip() for h in hunks)):
+        return None, "a conflict edits a line both sides changed, not only added rows"
+    code, out, _ = git_io(repo, "merge-file", "--union", "--object-id", ours, base, theirs)
+    if code != 0 or not out.strip():
+        return None, "git merge-file --union --object-id failed"
+    return out.strip(), None
+
+
+def with_blob(repo, tree, parts, oid):
+    """A tree object equal to <tree> with the blob at <parts> replaced by <oid> (mode kept), or None."""
+    code, out, _ = git_io(repo, "ls-tree", "-z", tree)
+    if code != 0:
+        return None
+    entries, hit = [], False
+    for entry in out.split("\0"):
+        if not entry:
+            continue
+        meta, _, name = entry.partition("\t")
+        mode, kind, sha = meta.split()
+        if name == parts[0]:
+            hit = True
+            if len(parts) == 1 and kind == "blob":
+                sha = oid
+            elif len(parts) > 1 and kind == "tree":
+                sha = with_blob(repo, sha, parts[1:], oid)
+                if sha is None:
+                    return None
+            else:
+                return None
+        entries.append(f"{mode} {kind} {sha}\t{name}")
+    if not hit:
+        return None
+    code, out, _ = git_io(repo, "mktree", "-z", inp="".join(e + "\0" for e in entries))
+    return out.strip() if code == 0 else None
+
+
+def bookkeeping_one(S, repo, default, ref, t):
+    """The `BOOKKEEPING:` verdict for one open PR on the default branch whose merge with <ref> conflicts,
+    or None when it merges clean (`recheck` handles that)."""
+    branch = t["branch"]
+    _, head = git(repo, "rev-parse", "--verify", "--quiet", branch)
+    head = head.strip()
+    code, out, err = git_io(repo, "merge-tree", "--write-tree", "--name-only", ref, head)
+    if code == 0:
+        return None
+    if code != 1:
+        return f"not-prepared | git merge-tree failed (git 2.38+ needed): {err.strip()[:120]}"
+    tree, _, rest = out.partition("\n")
+    tree = tree.strip()
+    files = [f for f in rest.split("\n\n", 1)[0].splitlines() if f]
+    other = [f for f in files if not ms.matches(f, S["orch"]["mergeable_globs"])]
+    if other or not files:
+        return (f"not-prepared | it conflicts with {ref} in {', '.join(other[:3]) or 'a file'}, not only in "
+                "mergeable_globs files")
+    code, remote = git(repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}")
+    if code == 0 and remote.strip() != head:
+        return f"not-prepared | {branch} differs from origin/{branch} — the pushed branch is not the local one"
+    code, bases = git(repo, "merge-base", "--all", ref, head)
+    bases = bases.split()
+    if code != 0 or len(bases) != 1:
+        return f"not-prepared | {branch} and {ref} have no single merge base"
+    for f in files:
+        ids = [blob_of(repo, rev, f) for rev in (bases[0], ref, head)]
+        if None in ids:
+            return f"not-prepared | {f} is absent on one side or at the merge base"
+        oid, why = union_blob(repo, *ids)
+        if oid is None:
+            return f"not-prepared | {f}: {why}"
+        tree = with_blob(repo, tree, f.split("/"), oid)
+        if tree is None:
+            return f"not-prepared | could not rebuild the tree around {f}"
+    stamp = stamp_of(repo, head, ref)
+    _, ref_sha = git(repo, "rev-parse", ref)
+    msg = (f"Merge {ref} into {branch}\n\nBoth sides added lines to {', '.join(files)} "
+           f"(orchestrate.mergeable_globs); both are kept, {ref}'s first.")
+    code, sha, err = git_io(repo, "commit-tree", tree, "-p", head, "-p", ref_sha.strip(), "-m", msg,
+                            env={"GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp})
+    if code != 0:
+        return f"not-prepared | git commit-tree failed: {err.strip()[:120]}"
+    return (f"prepared | {sha.strip()} | a fast-forward of {branch}: {ref} merged, both sides' added lines kept "
+            f"in {', '.join(files[:3])}")
+
+
 def restack(S, repo, default):
     """For each open PR built on another ticket's branch: when that base was squash- or rebase-merged,
     prepare (never push) one merge commit — parents: the branch head and <ref>; tree: the branch's own
@@ -122,6 +238,10 @@ def restack(S, repo, default):
         if st[k] not in ("PR_OPEN", "PARKED") or not t["pr"] or t["pr"]["state"] != "OPEN" or not t["branch"]:
             continue
         if not t["contract_base"] or t["contract_base"] in (default, f"origin/{default}", "default"):
+            if t["pr"].get("base") in (None, default):
+                line = bookkeeping_one(S, repo, default, ref, t)
+                if line:
+                    print(f"BOOKKEEPING: {k} | {line}")
             continue
         print(f"RESTACK: {k} | {restack_one(S, repo, default, ref, k, t)}")
     return 0

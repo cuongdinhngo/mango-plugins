@@ -75,9 +75,9 @@ recommended option first:
 - do not start.
 
 **Recommend only what the `HANDOVER:` line names:** `fix-first` → fixing first; `start` → a grant,
-attended unless the human said they are leaving. On the grant, record the start
-(`date -u +%Y-%m-%dT%H:%M:%SZ`, which `FLEET ROW` measures from) and the mode: a grant that does not say
-attended is unattended.
+attended unless the human said they are leaving. On the grant, write
+`START: <date -u +%Y-%m-%dT%H:%M:%SZ>` as the first line of the fleet log `<wt>/fleet-<that time>.log`,
+and record the mode: a grant that does not say attended is unattended.
 
 ## The tick
 
@@ -104,8 +104,9 @@ Use `config.pr_host`'s equivalent of the PR list when it is not `gh`; no PR host
 | any build line with `rebase from <B0>@<sha>` | First move the branch: `git -C <worktree> rebase --onto <B> <sha>` (`default` = `origin/<default>`). Only when `git ls-remote --heads <the contract's remote> <branch>` prints nothing; a pushed branch, or a conflict (`git rebase --abort`) → `PARK: conflict`. Then dispatch with BASE `<B>` |
 | `WAIT` · `RUNNING` · `PARKED` · `DONE` | Nothing now; `DONE … cleanup worktree` is handled by `resume` |
 
-A failed `worktree_setup` → remove that worktree, print the failing command, and leave the ticket out of
-this session's ticks.
+A failed `worktree_setup` → keep the worktree, dispatch nothing, write
+`SETUP FAILED: <UTC> | exit <n> | <command>` to `<worktree>/.mango/setup-failed.txt` (`.mango/.gitignore`:
+`*`); the tick parks it `env-fault`. Never run the command in another form yourself.
 
 ### Dispatching a runner
 
@@ -117,7 +118,7 @@ HANDOVER <the verbatim grant>
 SEATS <the seat flags or none> · DEFER <orchestrate.deferred_files + config.lessons_path, or none>
 ```
 
-When it returns, record its `RUNNER:` line, stop that runner's agent if the host still lists it as
+When it returns, append its `RUNNER:` line verbatim to the fleet log, stop that runner's agent if the host still lists it as
 running, and tick again. `failed` → print its sentence and leave that ticket out of this session's
 ticks. A permission prompt a runner raises waits in this session for a human; the other runners
 continue. Say "no background task is running" only after listing the host's background tasks and
@@ -145,7 +146,7 @@ merge checklist and the `FLEET ROW: tickets=…` line. It is a mandatory read; n
 ## `inbox`
 
 For each ticket the plan shows `PARKED`, read its doc's `PARK:` line and the open items it counts (the
-Clarifications rows for human decision, or the stop `autorun` reported). Ask with the host's typed
+Clarifications rows for human decision, the stop `autorun` reported, or its `SCHED:` line's failed setup). Ask with the host's typed
 question UI if it has one (on Claude Code, `AskUserQuestion`) and no runner is in flight, else as
 numbered questions in chat — at most four questions per call, grouped by ticket, the open question
 verbatim. Each option carries a one-line reason and a score `x/10`, the recommended option first. When more than one question is open,
@@ -156,7 +157,8 @@ questions, recorded `by human (inbox answer — accepted the recommendation)`.
   (`<wt>/<KEY>/…`), never the main checkout's: the Clarifications row resolved
   `by human (inbox answer)`, a Decision-log row, and **Blocked on:** cleared. One ticket's answer never closes another's.
 - `permission` → the human grants it (an allow rule) or the ticket stays parked. `conflict`,
-  `env-fault`, `gate-red`, `privacy` → cleared only on the human's word that it is fixed. A `conflict`
+  `env-fault`, `gate-red`, `privacy` → cleared only on the human's word that it is fixed. A failed setup →
+  on that word, rerun it there: exit 0 → delete `setup-failed.txt`, else rewrite it. A `conflict`
   whose open item is a prepared merge → on the human's yes, push it as `resume.md` step 2 says, then clear.
 - **Silence never approves**: an unanswered item stays parked. **Nor does a grant given before the park**
   — the handover or any earlier "decide as needed": only the human's reply to the question asked here

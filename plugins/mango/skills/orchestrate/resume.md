@@ -12,10 +12,12 @@ Run after the human merged PRs. `<mango>`, `<repo>`, `<wt>` and `<default>` are 
      "push the prepared merge `<sha>` (a fast-forward of `<branch>`, no force-push)" plus, when the line
      says retarget, "and retarget `#<n>` to `<default>`" — recommended yes. The inbox asks it like any park.
    - Red → `PARK: gate-red`.
+   Each `BOOKKEEPING: <KEY> | prepared | <sha> | …` line is handled the same way; its open item: "push the
+   prepared merge `<sha>` (a fast-forward of `<branch>` keeping both sides' added lines, no force-push)".
    - **Never push the prepared merge before the human's inbox answer.** On their yes:
      `git -C <worktree> merge --ff-only <sha>`, `git -C <worktree> push <the contract's remote> <branch>`,
      then the retarget the answer named (`gh pr edit <n> --base <default>`).
-   A `not-prepared` or `not-needed` line changes nothing here; step 3 handles that ticket.
+   A `not-prepared` or `not-needed` line of either kind changes nothing here; step 3 handles that ticket.
 3. `python3 <mango>/scripts/mango_sched.py recheck --repo <repo> --tickets <KEY…> --prs <list> --default <default>`.
    Skip each ticket step 2 parked. For every other line but `current`:
    `git -C <repo> worktree add --detach $T <branch>`, then `git -C $T merge --no-commit --no-ff origin/<default>`.

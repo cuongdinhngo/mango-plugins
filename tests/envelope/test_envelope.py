@@ -3937,5 +3937,179 @@ class TestCodeGraphLine(unittest.TestCase):
         self.assertEqual(out.returncode, 1, out.stdout)
 
 
+class TestMergeShared(unittest.TestCase):
+    """1.36.0 N2 — two PRs that both change a `mergeable_globs` file conflict once the first merges.
+    `order` names the second with `MERGE SHARED:`, and `mango_restack.py` prepares (never pushes) the merge
+    that keeps both sides' added lines when every conflict only adds lines in a mergeable file."""
+
+    def setUp(self):
+        version = subprocess.run(["git", "--version"], capture_output=True, text=True).stdout
+        if [int(x) for x in re.findall(r"\d+", version)[:2]] < [2, 44]:
+            self.skipTest(f"git merge-file --object-id needs git 2.44+ ({version.strip()})")
+
+    def fleet(self, readme1="| PROJ-1 | row |\n", readme2="| PROJ-2 | row |\n", stacked=False, code_clash=False):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        git(r.dir, "config", "user.name", "t")
+        git(r.dir, "config", "user.email", "t@example.com")
+        Path(r.dir, "README.md").write_text("| key | note |\n|---|---|\n", encoding="utf-8")
+        Path(r.dir, "a.py").write_text("x = 0\n", encoding="utf-8")
+        git(r.dir, "add", "-A")
+        git(r.dir, "commit", "-q", "-m", "readme")
+        for key, extra, branch in (("PROJ-1", readme1, "feat/PROJ-1-x"), ("PROJ-2", readme2, "feat/PROJ-2-y")):
+            wt = Path(r.dir, ".worktrees", key)
+            start = "feat/PROJ-1-x" if stacked and key == "PROJ-2" else "main"
+            git(r.dir, "worktree", "add", "-q", "-b", branch, str(wt), start)
+            Path(wt, "docs", "tickets", f"{key}.work.md").write_text(
+                sched_doc(key, ["README.md", f"src/{key}.py"]), encoding="utf-8")
+            readme = Path(wt, "README.md")
+            if extra.startswith("REPLACE:"):
+                readme.write_text(readme.read_text(encoding="utf-8").replace("note", extra[8:]), encoding="utf-8")
+            else:
+                readme.write_text(readme.read_text(encoding="utf-8") + extra, encoding="utf-8")
+            if code_clash:
+                Path(wt, "a.py").write_text(f"x = '{key}'\n", encoding="utf-8")
+            git(str(wt), "add", "-A")
+            git(str(wt), "commit", "-q", "-m", f"{key} change")
+        self.prs = [{"number": 7, "state": "OPEN", "headRefName": "feat/PROJ-1-x", "baseRefName": "main"},
+                    {"number": 8, "state": "OPEN", "headRefName": "feat/PROJ-2-y",
+                     "baseRefName": "feat/PROJ-1-x" if stacked else "main"}]
+        return r
+
+    def merge_first(self, r):
+        git(r.dir, "merge", "-q", "--squash", "feat/PROJ-1-x")
+        git(r.dir, "commit", "-q", "-m", "PROJ-1 (#7)")
+        self.prs[0]["state"] = "MERGED"
+
+    def bookkeeping(self, r):
+        out, code = TestSchedRestack.run_restack(r, self.prs)
+        self.assertEqual(code, 0, out)
+        return [ln for ln in out.splitlines() if ln.startswith("BOOKKEEPING:")]
+
+    def test_order_names_the_second_pr_sharing_a_mergeable_file(self):
+        r = self.fleet()
+        out, code = r.run("order", prs=self.prs)
+        self.assertEqual(code, 0, out)
+        self.assertIn("MERGE SHARED: #8 (PROJ-2) | after #7 (PROJ-1) | README.md | both change a mergeable "
+                      "file — after #7 merges, run resume before merging #8: it prepares the merge that keeps "
+                      "both sides", out)
+
+    def test_a_stacked_pr_already_carries_its_base_and_is_not_named(self):
+        r = self.fleet(stacked=True)
+        out, code = r.run("order", prs=self.prs)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("MERGE SHARED:", out)
+
+    def test_both_sides_added_rows_are_kept_in_a_prepared_merge_that_moves_no_ref(self):
+        r = self.fleet()
+        self.merge_first(r)
+        head = git(r.dir, "rev-parse", "feat/PROJ-2-y").stdout.strip()
+        self.assertNotEqual(git(r.dir, "merge-tree", "--write-tree", "main", head).returncode, 0,
+                            "the plain merge conflicts — the case this exists for")
+        refs_before = git(r.dir, "for-each-ref").stdout
+        lines = self.bookkeeping(r)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertRegex(lines[0], r"^BOOKKEEPING: PROJ-2 \| prepared \| [0-9a-f]{40} \| a fast-forward of "
+                                   r"feat/PROJ-2-y: main merged, both sides' added lines kept in README.md$")
+        sha = lines[0].split(" | ")[2]
+        self.assertEqual(git(r.dir, "rev-parse", f"{sha}^1").stdout.strip(), head)
+        self.assertEqual(git(r.dir, "rev-parse", f"{sha}^2").stdout.strip(),
+                         git(r.dir, "rev-parse", "main").stdout.strip())
+        self.assertEqual(git(r.dir, "show", f"{sha}:README.md").stdout,
+                         "| key | note |\n|---|---|\n| PROJ-1 | row |\n| PROJ-2 | row |\n")
+        self.assertEqual(git(r.dir, "for-each-ref").stdout, refs_before, "it never moves a ref")
+        self.assertEqual(self.bookkeeping(r), lines, "the same repo state prints the same sha")
+
+    def test_an_edited_line_is_not_prepared(self):
+        r = self.fleet(readme1="REPLACE:one", readme2="REPLACE:two")
+        self.merge_first(r)
+        lines = self.bookkeeping(r)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("BOOKKEEPING: PROJ-2 | not-prepared | README.md: a conflict edits a line both sides "
+                      "changed, not only added rows", lines[0])
+
+    def test_a_conflict_outside_the_mergeable_files_is_not_prepared(self):
+        r = self.fleet(code_clash=True)
+        self.merge_first(r)
+        lines = self.bookkeeping(r)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("not-prepared | it conflicts with main in a.py, not only in mergeable_globs files", lines[0])
+
+    def test_a_clean_merge_prints_nothing(self):
+        r = self.fleet(readme2="")
+        self.merge_first(r)
+        self.assertEqual(self.bookkeeping(r), [])
+
+
+class TestSetupFailedParks(unittest.TestCase):
+    """1.36.0 #7 — a failed `worktree_setup` keeps the worktree and parks the ticket `env-fault` through
+    `.mango/setup-failed.txt`; it is never resumed into a worktree without its dependencies."""
+
+    def fleet(self, marker):
+        r = SchedRepo(self, {"PROJ-1": []})
+        wt = Path(r.dir, ".worktrees", "PROJ-1")
+        git(r.dir, "worktree", "add", "-q", "--detach", str(wt), "main")
+        if marker is not None:
+            Path(wt, ".mango").mkdir()
+            Path(wt, ".mango", "setup-failed.txt").write_text(marker, encoding="utf-8")
+        return r
+
+    def test_without_the_marker_an_empty_worktree_resumes(self):
+        out, code = self.fleet(None).run("plan")
+        self.assertEqual(code, 0, out)
+        self.assertIn("| RESUME | plan", sched_line(out, "PROJ-1"))
+
+    def test_the_marker_parks_env_fault_with_the_failing_command(self):
+        r = self.fleet("SETUP FAILED: 2026-12-13T06:50:00Z | exit 127 | composer install\n")
+        out, code = r.run("plan")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sched_line(out, "PROJ-1"), "SCHED: PROJ-1 | PARKED | env-fault | 1 open item(s) | since "
+                                                    "2026-12-13T06:50:00Z | worktree_setup failed: composer install")
+        out, _ = r.run("row", "--started", "2026-12-13T06:00:00Z", "--now", "2026-12-13T07:00:00Z")
+        self.assertIn("parked=1", out)
+        self.assertIn("parks=env-fault:1", out)
+
+    def test_an_unreadable_marker_still_parks(self):
+        out, _ = self.fleet("something went wrong\n").run("plan")
+        self.assertIn("| PARKED | env-fault |", sched_line(out, "PROJ-1"))
+        self.assertIn("unreadable .mango/setup-failed.txt", sched_line(out, "PROJ-1"))
+
+
+class TestFleetLog(unittest.TestCase):
+    """1.36.0 N6 — `row --fleet-log` reads the start and counts the recorded `RUNNER:` lines; nothing is typed."""
+
+    def fleet(self, log):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
+        f = Path(r.dir, ".git", "fleet.log")
+        f.write_text(log, encoding="utf-8")
+        return r, str(f)
+
+    LOG = ("START: 2026-12-13T06:00:00Z\n"
+           "RUNNER: PROJ-1 | plan | g2 | park none | pr none\n"
+           "RUNNER: PROJ-2 | plan | parked | park want-decision | pr none\n"
+           "RUNNER: PROJ-1 | build | pr-open | park none | pr 7\n"
+           "RUNNER: PROJ-2 | build | failed | park none | pr none — stopped at review\n"
+           "RUNNER: PROJ-9 | build | pr-open | park none | pr 9\n")
+
+    def test_runners_failed_and_minutes_come_from_the_log(self):
+        r, f = self.fleet(self.LOG)
+        out, code = r.run("row", "--fleet-log", f, "--now", "2026-12-13T07:47:00Z")
+        self.assertEqual(code, 0, out)
+        self.assertIn("failed=1 minutes=107 runners=4 ", out, "PROJ-9 is not in --tickets")
+
+    def test_a_malformed_runner_line_refuses(self):
+        r, f = self.fleet(self.LOG + "RUNNER: PROJ-1 build done\n")
+        out, code = r.run("row", "--fleet-log", f, "--now", "2026-12-13T07:47:00Z")
+        self.assertEqual(code, 2, out)
+        self.assertNotIn("FLEET ROW:", out)
+
+    def test_a_log_without_start_refuses_and_typed_counts_are_not_mixed_in(self):
+        r, f = self.fleet(self.LOG.split("\n", 1)[1])
+        out, code = r.run("row", "--fleet-log", f, "--now", "2026-12-13T07:47:00Z")
+        self.assertEqual(code, 2, out)
+        r, f = self.fleet(self.LOG)
+        out, code = r.run("row", "--fleet-log", f, "--runners", "7")
+        self.assertEqual(code, 1, "--fleet-log with a typed count is a usage error")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

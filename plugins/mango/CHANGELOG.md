@@ -5,6 +5,54 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.36.0] — 2026-12-13
+
+**Two PRs that both add rows to a `mergeable_globs` file no longer surprise the human with a conflict at
+merge: `order` names the second one, and `resume` prepares the merge that keeps both sides' rows.** In
+the fifth anchor fleet, two lanes appended rows to the same bookkeeping files; once the first PR merged,
+the second conflicted, and the session spent 4.5 minutes and a CI run merging it by hand. Three smaller
+items from the same retro ship with it: `FLEET ROW` no longer takes a typed runner count, a failed
+`worktree_setup` parks instead of dropping the ticket (or being worked around), and the `RECONCILE`
+close block is in the PR body.
+
+- **Added (`mango_sched.py order`, N2):** a `MERGE SHARED: #<b> (<KEY>) | after #<a> (<KEY>) | <files> | …`
+  line for each PR that changes a `mergeable_globs` file an earlier PR in the merge order also changes
+  (from the branch diff and the change list), unless it is built on that PR. `fleet-end` copies it and
+  puts "after #<a> merges, run `/mango:orchestrate resume`, then merge the PR it prepares" in that PR's
+  checklist step.
+- **Added (`mango_restack.py`, N2):** for each open PR on the default branch whose merge with it
+  conflicts, a `BOOKKEEPING: <KEY> | prepared | <sha> | …` line when every conflict lies in a
+  `mergeable_globs` file and only adds lines on both sides: one merge commit, both sides kept (the
+  default branch's lines first). An edited line, a conflict in any other file, a deleted file or a pushed
+  branch that differs from the local one → `not-prepared`, and a human merges as before. It writes git
+  objects only (`merge-file --object-id`, `mktree`, `commit-tree`), never a ref, a worktree or a file;
+  the same repo state prints the same sha. `resume` tests it and asks before pushing, exactly as for a
+  prepared `RESTACK:` merge. Needs git 2.44+; an older git prints `not-prepared`.
+- **Added (`mango_sched.py row --fleet-log FILE`, N6):** `orchestrate` writes `START: <UTC>` as the first
+  line of the fleet log `<wt>/fleet-<time>.log` on the grant and appends each returned `RUNNER:` line
+  verbatim. `row` reads the start from it and counts `runners` and `failed` from those lines (tickets of
+  this fleet only); a malformed `RUNNER:` line or a missing start refuses the row. `--fleet-log` with a
+  typed `--started`, `--runners` or `--failed` is a usage error. The fifth fleet's row said `runners=7`
+  for 9 runners.
+- **Changed (`orchestrate`, #7):** a failed `worktree_setup` keeps the worktree, dispatches nothing and
+  writes `SETUP FAILED: <UTC> | exit <n> | <command>` to `<worktree>/.mango/setup-failed.txt`. The
+  scheduler reads it as `PARKED | env-fault | … | worktree_setup failed: <command>`, so the ticket is
+  never resumed into a worktree without its dependencies, even after a lost context. On the human's
+  word that it is fixed, the setup runs again; exit 0 removes the file. Before, the rule dropped the
+  ticket for the session, and the fifth fleet's orchestrator ran the command in another form instead.
+- **Changed (`autorun`, N7):** the transcribed `RECONCILE` close block sits directly under `DISCLOSURE`
+  in the PR body. It replaces the PR comment (when commenting was granted) or the morning action
+  (when it was not): the morning reader saw only `DISCLOSURE`.
+- **Validator:** `validate_fleet_1_36` pins the rules above. The restack script's allowed git
+  subcommands gain `merge-file`, `ls-tree` and `mktree` (object writes and reads only), and a new check
+  requires `--object-id` on every `merge-file` call, which otherwise writes into a file. Envelope tests
+  added (12; 356 in all).
+- **Smoke guard:** the nine fixtures mapped to the edited skills (`orchestrate`, `autorun`) passed fresh
+  on this version: 9/9 green, 0 cache hits, 270/271 assertions. The one red is the guard's known
+  misreading of the envelope suite's `OK (skipped=1)`. No new fixture: the prepared `BOOKKEEPING:` merge
+  is asked like the prepared restack `orchestrate-restack-asks-push` covers, and the setup park is a
+  scheduler line, covered by envelope tests. That is a smoke guard, not a regression suite.
+
 ## [1.35.0] — 2026-12-13
 
 **A fleet re-checks each PR's high-stakes paths against the globs every fleet ticket declares, so a

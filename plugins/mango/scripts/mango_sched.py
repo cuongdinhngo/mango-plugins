@@ -8,10 +8,12 @@ happen next. The skill performs every action. The same repo state gives byte-ide
   plan     --tickets K… [--prs FILE] [--running KEY=plan|build …] [--k-build N] [--k-plan N] [--json]
            every ticket's derived state and the next action for each (`SCHED:` lines, `FLEET:` line)
   explain  <KEY> --tickets K… [same options]      why <KEY> is where it is
-  order    --tickets K… [--prs FILE] [--collector N]
+  order    --tickets K… [--prs FILE] [--collector N] [--default B]
                                                    `MERGE ORDER:` over dependencies and stacks (the collector
                                                    PR #N last), `MERGE HOW:`, a `STACK BASE:` line for each PR
-                                                   another PR is based on, and `WAITING ON YOU:` for each ticket
+                                                   another PR is based on, a `MERGE SHARED:` line for each PR
+                                                   that changes a `mergeable_globs` file an earlier PR in the
+                                                   order also changes, and `WAITING ON YOU:` for each ticket
                                                    held behind an open PR
   waves    --tickets K… [--prs FILE] [--k-build N] [--default B] [--merge-settings FILE]
                                                    a preview: `PREFLIGHT:` lines, waves if every admitted
@@ -29,9 +31,11 @@ happen next. The skill performs every action. The same repo state gives byte-ide
   collect  --tickets K… [--prs FILE]               the deferred bookkeeping blocks of merged tickets, in merge
                                                    order; a block already in the checkout's file is skipped; a
                                                    block or target file holding binary content is refused (exit 2)
-  row      --tickets K… [--prs FILE] --started T [--now T] [--runners N] [--failed N]
+  row      --tickets K… [--prs FILE] (--fleet-log FILE | --started T [--runners N] [--failed N]) [--now T]
                                                    the fleet's `FLEET ROW:` line, counts only; minutes measured
-                                                   from T (ISO-8601 or epoch seconds), never estimated;
+                                                   from T (ISO-8601 or epoch seconds), never estimated; the
+                                                   fleet log's `START:` line is T, and its `RUNNER:` lines are
+                                                   counted for `runners` and `failed` (a malformed one refuses);
                                                    `inbox_answers` counts the Clarifications rows resolved by
                                                    an inbox answer, so a park answered mid-fleet still shows
   changelist --doc FILE                            `CHANGE LIST: readable | …` or `CHANGE LIST: UNREADABLE | …`
@@ -46,7 +50,8 @@ confirmed lands an out-of-fleet dependency; re-verified on every call).
 State is DERIVED, never stored: there is no state file and no lock file. A ticket's state comes from, in
 order: its PR (merged / closed / open), a `PARK:` line in its working doc's `Session status`, the
 runners the caller says are in flight (`--running`), `Gate 2 status: cleared` plus a readable change
-list, and its worktree. A mutex class is held by a ticket that is BUILDING or has an unmerged PR.
+list, and its worktree. A worktree holding `.mango/setup-failed.txt` (its `worktree_setup` failed) is
+PARKED `env-fault` until the human fixes it and the file is removed. A mutex class is held by a ticket that is BUILDING or has an unmerged PR.
 
 Build admission reads the Gate-2 change list's `File/area` cells. A row with no path makes the ticket's
 file set UNKNOWN, and UNKNOWN conflicts with every other writer — it is never treated as disjoint.
@@ -88,6 +93,10 @@ PARK_RE = re.compile(r"PARK:\s*(" + "|".join(PARK_REASONS) + r")\s*\|\s*(\d+)\s+
 DEFERRED_RE = re.compile(r"^```deferred[ \t]+(\S+)[ \t]*\n(.*?)^```[ \t]*$", re.M | re.S)
 INBOX_ANSWER_RE = re.compile(r"by human \(inbox answer")
 REVIEWER_RE = re.compile(r"REVIEWER:\s*(ON|OFF)\b([^\n]*)")
+SETUP_FAILED_RE = re.compile(r"^SETUP FAILED:\s*(\S+)\s*\|\s*exit\s+(\d+)\s*\|\s*(.+?)\s*$", re.M)
+RUNNER_LINE_RE = re.compile(r"^RUNNER:\s*(\S+)\s*\|\s*(plan|build)\s*\|\s*(g2|pr-open|parked|failed)\s*\|"
+                            r"\s*park\s+\S+\s*\|\s*pr\s+\S+")
+START_LINE_RE = re.compile(r"^START:\s*(\S+)\s*$", re.M)
 BINARY_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 DEFAULTS = {"k_build": 2, "k_plan": 3, "mergeable_globs": [], "deferred_files": [], "serial_classes": {},
             "worktree_dir": ".worktrees", "max_stack_depth": 3}
@@ -395,10 +404,16 @@ def observe(repo, keys, prs, running, overrides):
         paths, why = change_list(doc) if doc else (None, "no working doc")
         contract = read_text(os.path.join(root, ".mango", f"run-contract-{key}.txt")) if has_wt else None
         cbase = re.search(r"^\s*base:\s*([A-Za-z0-9._/-]+)@([0-9a-f]{7,40})\s*$", contract or "", re.M)
+        park = park_of(doc) if doc else None
+        setup = read_text(os.path.join(root, ".mango", "setup-failed.txt")) if has_wt else None
+        if park is None and setup is not None:
+            m = SETUP_FAILED_RE.search(setup)
+            park = {"reason": "env-fault", "items": 1, "at": m.group(1) if m else "unknown",
+                    "setup": m.group(3) if m else "unreadable .mango/setup-failed.txt"}
         tickets[key] = {
             "deps": as_list(fm.get("depends_on")), "classes_declared": as_list(fm.get("serial_class")),
             "touches": [repo_path(t) for t in as_list(fm.get("touches"))], "worktree": has_wt, "branch": branch or None,
-            "park": park_of(doc) if doc else None, "gate2": gate2_cleared(doc) if doc else False,
+            "park": park, "gate2": gate2_cleared(doc) if doc else False,
             "reviewed": bool(re.search(r"Reviewed at\s+`?[0-9a-f]{7,40}", doc or "")),
             "reviewer": reviewer_of(doc),
             "paths": paths, "paths_why": why,
@@ -630,7 +645,8 @@ def plan(S):
             acts[k] = ("DONE", "pr closed unmerged" + (" | cleanup worktree" if T[k]["worktree"] else ""))
         elif s in ("PARKED", "PARKED_WITH_PR"):
             p = T[k]["park"]
-            acts[k] = ("PARKED", f"{p['reason']} | {p['items']} open item(s) | since {p['at']}")
+            acts[k] = ("PARKED", f"{p['reason']} | {p['items']} open item(s) | since {p['at']}"
+                                 + (f" | worktree_setup failed: {p['setup']}" if p.get("setup") else ""))
         elif s == "PR_OPEN":
             acts[k] = ("DONE", f"pr #{T[k]['pr']['number']} open")
         elif s in ("BUILDING", "PLANNING"):
@@ -859,7 +875,42 @@ def cmd_plan(S, as_json, only=None):
     return 0
 
 
-def cmd_order(S, collector=None):
+def shared_lines(S, repo, default, order):
+    """`MERGE SHARED:` — a PR that changes a `mergeable_globs` file an earlier PR in the merge order also
+    changes, and is not built on that PR. Both add to the same file, so once the earlier one merges the
+    later one conflicts; `resume` prepares the merge that keeps both sides."""
+    T, globs = S["tickets"], S["orch"]["mergeable_globs"]
+    if not globs or len(order) < 2:
+        return []
+    ref = main_ref(repo, default)
+    files = {}
+    for k in order:
+        t = T[k]
+        found = set(t["paths"] or [])
+        if t["branch"]:
+            code, mb = git(repo, "merge-base", ref, t["branch"])
+            if code == 0:
+                _, out = git(repo, "-c", "core.quotepath=off", "diff", "--name-only", "-z", mb.strip(), t["branch"])
+                found |= {p for p in out.split("\0") if p}
+        files[k] = {p for p in found if matches(p, globs)}
+    out = []
+    for j, k in enumerate(order):
+        for i in order[:j]:
+            both = sorted(files[k] & files[i])
+            if not both or T[k]["pr"].get("base") == T[i]["pr"]["head"]:
+                continue
+            if T[i]["branch"] and T[k]["branch"] and \
+                    git(repo, "merge-base", "--is-ancestor", T[i]["branch"], T[k]["branch"])[0] == 0:
+                continue
+            a, b = T[i]["pr"]["number"], T[k]["pr"]["number"]
+            out.append(f"MERGE SHARED: #{b} ({k}) | after #{a} ({i}) | {', '.join(both[:3])} | both change a "
+                       f"mergeable file — after #{a} merges, run resume before merging #{b}: it prepares the "
+                       "merge that keeps both sides")
+            break
+    return out
+
+
+def cmd_order(S, collector=None, repo=".", default="main"):
     st = derive(S)
     _, _, bl, deps = plan(S)
     for k in S["order"]:
@@ -882,6 +933,8 @@ def cmd_order(S, collector=None):
                 print(f"STACK BASE: #{T[k]['pr']['number']} ({k}) | base of "
                       f"{', '.join('#' + str(T[j]['pr']['number']) for j in above)} | merge this PR with a "
                       "merge commit, never squash")
+    for line in shared_lines(S, repo, default, order):
+        print(line)
     for line in waiting_lines(S):
         print(line)
     return 0
@@ -1208,6 +1261,23 @@ def unknown_or(count, missing, section):
 def cmd_row(S, repo, o):
     """`FLEET ROW:` — counts only. Minutes are measured from the start the caller recorded; a start that
     cannot be read refuses the line rather than printing an estimate."""
+    if o["fleet_log"]:
+        log = read_text(o["fleet_log"])
+        if log is None:
+            print(f"mango_sched: REFUSED — --fleet-log {o['fleet_log']!r} cannot be read")
+            return 2
+        m = START_LINE_RE.search(log)
+        o = dict(o, started=m.group(1) if m else "", runners=0, failed=0)
+        for ln in log.splitlines():
+            if not ln.strip().startswith("RUNNER:"):
+                continue
+            r = RUNNER_LINE_RE.match(ln.strip())
+            if not r:
+                print(f"mango_sched: REFUSED — the fleet log holds a RUNNER line that does not parse: {ln.strip()[:120]!r}")
+                return 2
+            if r.group(1) in S["tickets"]:
+                o["runners"] += 1
+                o["failed"] += r.group(3) == "failed"
     start = when(o["started"])
     now = when(o["now"]) if o["now"] else datetime.datetime.now(datetime.timezone.utc).timestamp()
     if start is None or now is None or now < start:
@@ -1268,7 +1338,8 @@ def parse(argv):
     cmd, rest = argv[0], list(argv[1:])
     opts = {"repo": ".", "tickets": [], "prs": None, "running": {}, "k_build": None, "k_plan": None,
             "json": False, "default": "main", "key": None, "collector": None, "started": None, "now": None,
-            "runners": None, "failed": 0, "doc": None, "merge_settings": None, "accept_external": {}}
+            "runners": None, "failed": 0, "failed_given": False, "fleet_log": None, "doc": None,
+            "merge_settings": None, "accept_external": {}}
     if cmd == "explain" and rest and not rest[0].startswith("--"):
         opts["key"] = rest.pop(0)
     i = 0
@@ -1300,11 +1371,12 @@ def parse(argv):
             continue
         if a == "--json":
             opts["json"] = True
-        elif a in ("--repo", "--prs", "--default", "--started", "--now", "--doc", "--merge-settings"):
+        elif a in ("--repo", "--prs", "--default", "--started", "--now", "--doc", "--merge-settings", "--fleet-log"):
             opts[a[2:].replace("-", "_")] = rest[i + 1]
             i += 1
         elif a in ("--k-build", "--k-plan", "--collector", "--runners", "--failed"):
             opts[a[2:].replace("-", "_")] = int(rest[i + 1])
+            opts["failed_given"] = opts["failed_given"] or a == "--failed"
             i += 1
         else:
             raise SystemExit(f"unknown argument {a}")
@@ -1329,8 +1401,11 @@ def main(argv):
             print("mango_sched: changelist needs --doc FILE", file=sys.stderr)
             return 1
         return cmd_changelist(o["doc"])
-    if cmd == "row" and not o["started"]:
-        print("mango_sched: row needs --started T (the fleet's recorded start)", file=sys.stderr)
+    if cmd == "row" and o["fleet_log"] and (o["started"] or o["runners"] is not None or o["failed_given"]):
+        print("mango_sched: row takes --fleet-log or --started/--runners/--failed, not both", file=sys.stderr)
+        return 1
+    if cmd == "row" and not o["started"] and not o["fleet_log"]:
+        print("mango_sched: row needs --fleet-log FILE or --started T (the fleet's recorded start)", file=sys.stderr)
         return 1
     if not o["tickets"]:
         print("mango_sched: --tickets is required", file=sys.stderr)
@@ -1357,7 +1432,7 @@ def main(argv):
                 return 1
             return cmd_plan(S, o["json"], only=o["key"])
         if cmd == "order":
-            return cmd_order(S, o["collector"])
+            return cmd_order(S, o["collector"], os.path.abspath(o["repo"]), o["default"])
         if cmd == "waves":
             settings = None
             if o["merge_settings"]:

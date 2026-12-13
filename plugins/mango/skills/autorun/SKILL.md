@@ -340,8 +340,7 @@ line with `c > 0` at close means those floor conditions were **not verified**, n
 **`q > 0` does not block a merge** — this version stops at the PR and the human merges. It means **read
 this first**.
 
-When the handover authorisation names commenting on this ticket's PR, post the transcribed `RECONCILE`
-block as one comment on that PR; otherwise list it in `DISCLOSURE` as an action for the morning.
+The transcribed `RECONCILE` block goes in the PR body (Step 6).
 
 **`pending-merge` is a fourth state**: at close `TREE-COMPARISON` is **not run** and is counted
 `pending-merge` — **never holding**, and never reported as verified. Transcribe it as printed, put the
@@ -360,7 +359,7 @@ python3 <mango>/scripts/run_contract.py disclosure-seed <contract> --repo <the r
 ```
 
 **Write it at the top of the PR body (below a `Stacked on` line) and under the working doc's `## Phase 5` heading — never as a
-separate file.** The seed carries line one — **the reviewer's state and the challenger's state, recorded separately** —
+separate file.** Directly under it in the PR body, the transcribed `RECONCILE` close block, as printed. The seed carries line one — **the reviewer's state and the challenger's state, recorded separately** —
 every unchecked agent claim from the contract, the budget line, and the **post-merge** line naming the
 command that verifies `TREE-COMPARISON` after the merge. Append to it everything mango already produces as raw material: coverage-gap
 exclusions, every `unmeasured` ledger cell, baseline exclusions, recorded design deviations, unexercised
