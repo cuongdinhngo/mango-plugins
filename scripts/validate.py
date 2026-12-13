@@ -3857,6 +3857,38 @@ def validate_fleet_reads_1_35():
         check(needle in body, f"code-graph line: ticket-runner's Code graph step must name '{needle}'")
 
 
+def validate_fleet_1_36():
+    """1.36.0: a shared mergeable file gets a prepared merge, never a surprise conflict (N2); FLEET ROW
+    counts runners from the fleet log (N6); a failed worktree_setup parks env-fault (#7); the RECONCILE
+    close block sits under DISCLOSURE in the PR body (N7)."""
+    plugin = ROOT / "plugins" / "mango"
+    orch = plugin / "skills" / "orchestrate"
+    sched = (plugin / "scripts" / "mango_sched.py").read_text(encoding="utf-8")
+    check("def shared_lines" in sched and "MERGE SHARED: #" in sched,
+          "merge shared: mango_sched.py order must print `MERGE SHARED:` for a PR sharing a mergeable file")
+    check("--fleet-log" in sched and "RUNNER_LINE_RE" in sched,
+          "fleet log: mango_sched.py row must count runners from --fleet-log")
+    check("setup-failed.txt" in sched and '"reason": "env-fault"' in sched,
+          "setup failed: mango_sched.py must park a worktree holding .mango/setup-failed.txt as env-fault")
+    fleet_end = (orch / "fleet-end.md").read_text(encoding="utf-8")
+    check("`MERGE SHARED:`" in fleet_end and "run `/mango:orchestrate resume`" in fleet_end,
+          "merge shared: fleet-end must copy `MERGE SHARED:` and put resume in that PR's checklist step")
+    check("--fleet-log <the fleet log>" in fleet_end and "--runners <n>" not in fleet_end,
+          "fleet log: fleet-end must run row with --fleet-log, never a typed --runners")
+    resume = (orch / "resume.md").read_text(encoding="utf-8")
+    check("`BOOKKEEPING: <KEY> | prepared" in resume,
+          "merge shared: resume must handle a prepared `BOOKKEEPING:` merge like a prepared restack")
+    main = (orch / "SKILL.md").read_text(encoding="utf-8")
+    check("`START: <date -u" in main and "append its `RUNNER:` line verbatim to the fleet log" in main,
+          "fleet log: orchestrate must open the fleet log with START and append every RUNNER line")
+    check("SETUP FAILED: <UTC> | exit <n> | <command>" in main and "Never run the command in" in main,
+          "setup failed: orchestrate must write setup-failed.txt and never run the setup another way")
+    check("remove that worktree, print the failing command" not in main,
+          "setup failed: a failed worktree_setup parks; it no longer drops the ticket")
+    check("the transcribed `RECONCILE` close block, as printed" in skill_text("autorun"),
+          "reconcile in PR: autorun must put the RECONCILE close block under DISCLOSURE in the PR body")
+
+
 def validate_code_graph_companion():
     """CA-1: init asks once and never installs; doctor warns, never fails; the example declares the key."""
     plugin = ROOT / "plugins" / "mango"
@@ -3957,9 +3989,16 @@ def validate_orchestrate():
         calls = re.findall(r"git(?:_io)?\(\s*\w+\s*,\s*(?:\"-c\"\s*,\s*\"[^\"]+\"\s*,\s*)?\"([a-z-]+)\"", src)
         check(len(calls) >= 8, "orchestrate: cannot find mango_restack.py's git calls")
         for sub in calls:
-            check(sub in ("rev-parse", "merge-base", "diff", "log", "merge-tree", "patch-id", "commit-tree"),
+            check(sub in ("rev-parse", "merge-base", "diff", "log", "merge-tree", "patch-id", "commit-tree",
+                          "merge-file", "ls-tree", "mktree"),
                   f"orchestrate: mango_restack.py runs `git {sub}` — it writes objects only, never a ref, a "
                   "worktree or a push")
+        # 1.36.0 — `merge-file` without `--object-id` writes the merged text into a file; with it, a blob.
+        merge_files = re.findall(r"git_io\(\s*\w+\s*,\s*\"merge-file\"([^)]*)\)", src)
+        check(all('"--object-id"' in m for m in merge_files),
+              "orchestrate: every `git merge-file` in mango_restack.py must pass --object-id — it never writes a file")
+        check("BOOKKEEPING: {k} | {line}" in src and "mergeable_globs" in src,
+              "orchestrate: mango_restack.py must print a `BOOKKEEPING:` line, limited to mergeable_globs files")
         check("RESTACK: {k} | {restack_one(" in src and '"--write-tree"' in src,
               "orchestrate: mango_restack.py must print its verdict as `RESTACK:` lines from merge-tree --write-tree")
     runner = plugin / "agents" / "ticket-runner.md"
@@ -4113,6 +4152,7 @@ def main():
     validate_high_stakes_waiver()
     validate_code_graph_in_lifecycle()
     validate_fleet_reads_1_35()
+    validate_fleet_1_36()
     validate_orchestrate()
     validate_doc_consistency()
 

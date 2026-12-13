@@ -608,6 +608,21 @@ hidden.
 - `gh` is not written into the contract: `pr_host` is the project's. The PR host's view arrives as a
   file, the same way `--prs` reaches the fleet scheduler.
 
+## orchestrate — why shared bookkeeping files get a prepared merge (v1.36.0)
+
+- In the fifth fleet, two lanes appended rows to the same bookkeeping files, which the project had
+  declared `mergeable_globs`. The first PR squash-merged; the second then failed with "merge conflicts".
+  Nothing had warned, and the session merged the default branch in by hand, keeping both rows. Two
+  appended rows at the same place are the one conflict that is mechanical, so the script prepares it,
+  only when every conflict hunk adds lines and nothing else.
+- The same fleet's `FLEET ROW` said `runners=7` for 9 runners, because the count was typed. A typed
+  count in a counted row is the false-green class the row exists to avoid.
+- `worktree_setup` failed in all three worktrees (`composer` is a `.bat` shim Git Bash does not
+  resolve). The rule said to drop the ticket; the orchestrator re-ran the step in another form instead.
+  A rule that costs the whole ticket invites a workaround; a park asks the human, who owns the fix.
+- `RECONCILE` ran at close in every runner, but only `DISCLOSURE` reached the PR body, so the morning
+  reader could not see it held.
+
 ## orchestrate — why the high-stakes check reads the whole fleet (v1.35.0)
 
 - In the fifth fleet, one ticket added a file to `high_stakes_paths`, and another ticket of the same
