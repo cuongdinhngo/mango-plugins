@@ -14,6 +14,8 @@ count comes from a parse this script performed.
     restated : <d> carried-forward restatement(s), each re-checked for contradiction
     own lines: <tokens> — clean | NOT CLEAN | other lines: <b> gate(s) BROKEN | <f> FAIL
                (only at --phase brief|spec|spec-review; the exit status still counts every line)
+    code graph: <n> line(s) | <c> cite a query | <a> not available | <f> FAIL — required | not required
+               (only with --code-graph)
 
 Four checks, in order of value:
 
@@ -69,7 +71,7 @@ Subcommands
   check     <workdoc> [--phase 0..5|refine|analysis|design|execute|review|finalise|brief|spec|spec-review]
                       [--tier lite|full] [--track backend|frontend|fullstack] [--epic]
                       [--tree <sha of the tree under review>] [--base <sha the branch was cut from>]
-                      [--size-budget <bytes>]
+                      [--size-budget <bytes>] [--code-graph recommended|off]
   grammars  print the canonical grammar of every counted line the plugin ships
 
 WHAT THIS CANNOT PREVENT, stated plainly: an agent quoting a passing verdict it never ran. No script can
@@ -1098,8 +1100,50 @@ def size_margin(text, budget):
     return field, []
 
 
+# The code-graph line. With `--code-graph recommended` (the project's `config.code_graph.mode`), a full-lane
+# doc from analysis on carries at least one `code graph:` line, and each one either names the code-atlas
+# query it cites or says `not available — <reason>`. A doc with neither never reads as "the graph was
+# consulted": the absence is MISSING, not a pass.
+CODE_GRAPH_RE = re.compile(r"^[\s>*`-]*code graph:\**`?\s*(?P<body>.*)$", re.I | re.M)
+CODE_GRAPH_QUERY_RE = re.compile(
+    r"\b(find_callers|find_references|find_implementations|impact|impact_modules|search_symbol|"
+    r"read_symbol|explain_path|file_outline|include_graph|trace_capability|reachable_from|"
+    r"subtree_dependencies)\b")
+CODE_GRAPH_NA_RE = re.compile(r"^`?not available`?\s*(?:—|--|-)\s*\S")
+
+
+def check_code_graph(text, phase, tier, mode):
+    """(report line or "", detail lines, required 0|1, missing 0|1, fail count)."""
+    if mode is None:
+        return "", [], 0, 0, 0
+    required = (mode == "recommended" and phase in PHASES and PHASES.index(phase) >= PHASES.index("analysis")
+                and (tier or "full") != "lite")
+    found, cite, na, details = 0, 0, 0, []
+    for m in CODE_GRAPH_RE.finditer(text):
+        found += 1
+        body = m.group("body").strip()
+        lineno = text.count("\n", 0, m.start()) + 1
+        if CODE_GRAPH_NA_RE.match(body):
+            na += 1
+        elif CODE_GRAPH_QUERY_RE.search(body):
+            cite += 1
+        else:
+            details.append(f"    code graph: {FAIL} (line {lineno}) — names no code-atlas query "
+                           "(find_callers, impact, …) and is not `not available — <reason>`")
+    fails = found - cite - na
+    missing = 1 if required and found == 0 else 0
+    if missing:
+        details.append("    MISSING code graph: required through "
+                       f"{phase} (`--code-graph recommended`) and not written anywhere in the doc — write "
+                       "`code graph: <query> <symbol> — <results>` for each query, or "
+                       "`code graph: not available — <reason>` once (emitted by analysis, design, review)")
+    line = (f"  code graph: {found} line(s) | {cite} cite a query | {na} not available | {fails} FAIL — "
+            f"{'required' if required else 'not required'}")
+    return line, details, int(required), missing, fails
+
+
 def check_doc(text, phase=None, tier=None, track=None, epic=False, path="<doc>", tree=None,
-              size_budget=None, base=None):
+              size_budget=None, base=None, code_graph=None):
     """Verdict every counted line in one working doc. Returns (lines, exit_status)."""
     header = read_header(text)
     phase = phase or header["phase"]
@@ -1173,6 +1217,8 @@ def check_doc(text, phase=None, tier=None, track=None, epic=False, path="<doc>",
     if tree:
         evidence_line, evidence_details, evidence_stale, evidence_unknown = check_evidence(text, tree, base)
     size_field, size_notes = size_margin(text, size_budget)
+    graph_line, graph_details, graph_req, graph_missing, graph_fail = check_code_graph(
+        text, phase, tier, code_graph)
 
     npass = sum(1 for v in verdicts.values() if v == PASS)
     nfail = sum(1 for v in verdicts.values() if v == FAIL)
@@ -1182,8 +1228,8 @@ def check_doc(text, phase=None, tier=None, track=None, epic=False, path="<doc>",
         "CHECK-LINES",
         f"  lines    : {len(emissions)} emitted | {npass} pass | {nfail} FAIL | "
         f"{nnc} not-checkable | {len(pending)} pending",
-        f"  required : {len(required or [])} required through {phase or 'UNKNOWN'} | "
-        f"{len(missing)} MISSING",
+        f"  required : {len(required or []) + graph_req} required through {phase or 'UNKNOWN'} | "
+        f"{len(missing) + graph_missing} MISSING",
         f"  gates    : {gate_read} arithmetic gate condition(s) read | {len(gate_broken)} BROKEN",
         f"  restated : {restated} carried-forward restatement(s), each re-checked for contradiction",
         f"  doc      : {path} | {doc_fingerprint(text)} | phase: {phase or 'UNKNOWN'} | "
@@ -1203,7 +1249,10 @@ def check_doc(text, phase=None, tier=None, track=None, epic=False, path="<doc>",
                      f"other lines: {other_broken} gate(s) BROKEN | {other_fail} FAIL")
     if evidence_line:
         lines.insert(4, evidence_line)      # between `gates` and `restated`, as the docstring shows
+    if graph_line:
+        lines.append(graph_line)
     lines.extend(details)
+    lines.extend(graph_details)
     lines.extend(evidence_details)
     lines.extend(size_notes)
     lines.extend(notes)
@@ -1224,7 +1273,7 @@ def check_doc(text, phase=None, tier=None, track=None, epic=False, path="<doc>",
             f"declare a known version, or remove the field for legacy behaviour.")
     if pending:
         lines.append(f"    pending (not yet required at {phase}): {', '.join(pending)}")
-    if nfail or missing or gate_broken or evidence_stale:
+    if nfail or missing or gate_broken or evidence_stale or graph_missing or graph_fail:
         status = 2
     elif nnc or required is None or evidence_unknown or not protocol_known:
         status = 3
@@ -1263,7 +1312,7 @@ def main(argv):
         return 1
     if not args or args[0].startswith("--"):
         print("check_lines: check <workdoc> [--phase P] [--tier T] [--track TR] [--epic] "
-              "[--tree SHA] [--base SHA] [--size-budget BYTES]")
+              "[--tree SHA] [--base SHA] [--size-budget BYTES] [--code-graph recommended|off]")
         return 1
 
     path, phase = args[0], opt("--phase")
@@ -1273,6 +1322,10 @@ def main(argv):
             print(f"check_lines: unknown --phase (expected one of {', '.join(PHASES + list(SPEC_PHASES))} "
                   "or 0-5)")
             return 1
+    code_graph = opt("--code-graph")
+    if "--code-graph" in args and code_graph not in ("recommended", "off"):
+        print("check_lines: --code-graph takes recommended or off (the project's config.code_graph.mode)")
+        return 1
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
@@ -1286,7 +1339,7 @@ def main(argv):
         return 3
     lines, status = check_doc(text, phase=phase, tier=opt("--tier"), track=opt("--track"),
                               epic="--epic" in args, path=path, tree=opt("--tree"), base=opt("--base"),
-                              size_budget=opt("--size-budget"))
+                              size_budget=opt("--size-budget"), code_graph=code_graph)
     print("\n".join(lines))
     return status
 

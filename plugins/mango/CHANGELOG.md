@@ -5,6 +5,53 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.35.0] — 2026-12-13
+
+**A fleet re-checks each PR's high-stakes paths against the globs every fleet ticket declares, so a
+waived reviewer can no longer land a change on a path a sibling ticket just made high-stakes.** The
+fifth anchor fleet merged a ticket with `--no-reviewer` that changed a file another ticket of the same
+fleet had declared in `high_stakes_paths`. Each ticket's own check read only its own base, where the
+glob did not exist yet, so both read `0 matches` and no rule was broken. Three smaller defects from the
+same retro are fixed with it: counts that read 0 when a doc used `###` headings, a disclosure seed that
+ran git in a GitHub slug, and a code graph no runner reached.
+
+- **Added (`high_stakes.py`, N3):** `--glob-ref <ref>` (repeatable) adds the `high_stakes_paths` of
+  `.harness.json` at that ref to the config's own globs. A ref with no `.harness.json` adds nothing; a
+  ref git cannot read, or a file there that does not parse, is `could-not-run`, never 0.
+- **Added (`mango_sched.py stakes`, N3):** for each open fleet PR, runs `high_stakes.py` over its diff
+  with the globs of the default branch and every other fleet ticket's branch, and reads the reviewer
+  seat from the ticket's doc. A match (or `could-not-run`) on a PR whose reviewer was waived, or whose
+  seat is not recorded, prints `STAKES: <KEY> | re-review | …`. `--accept-high-stakes` prints
+  `accepted` with the paths. `orchestrate` runs it at fleet end and on `resume`; each `re-review` PR is
+  listed `re-review before merge` and merges only after `/mango:review` with the reviewer on.
+- **Fixed (`mango_sched.py`, `ticket_stats.py`, N1):** a section is found under a heading of any level
+  from `##` to `######`, so `### Clarifications` or `### Cost ledger` reads like `##`. `FLEET ROW`
+  prints `inbox_answers` and `deferred_blocks` as `unknown:no-<section>-section-in-<n>-doc(s)` when a
+  doc lacks the section, never a 0 that only means "not found". `ticket_stats.py` also reads a plain
+  `Gate <n> status: cleared` line as well as the bold one.
+- **Fixed (`run_contract.py disclosure-seed`, N4):** the contract's `repo:` field often names the remote
+  (`owner/name`). A value that is not an existing directory is no longer used as a path: the seed runs
+  the high-stakes match in `--repo` or `.`, and the post-merge command names `--repo .`. `autorun`
+  passes `--repo <the run's checkout>`. Before, the match was `could-not-run`, and the seed's line one
+  said the reviewer ran when it had been waived.
+- **Added (`check_lines.py --code-graph recommended|off`, N5):** with `recommended`, a full-lane doc
+  from `analysis` on must carry a `code graph:` line that names the code-atlas query it cites or says
+  `not available — <reason>`. None → `MISSING code graph` (exit 2); a line with neither → FAIL. A
+  report field `code graph: <n> line(s) | <c> cite a query | <a> not available | <f> FAIL` shows it.
+  `autorun`, `solve`, `finalise` and `review` pass `--code-graph <config.code_graph.mode>`. `analysis`
+  writes one `code graph:` line per answer.
+- **Changed (`ticket-runner`, N5):** a runner may query the code-atlas MCP tools, which answer from
+  the main checkout's index (the default branch); it never runs `build_or_update_index` or the
+  `code-atlas` command, and writes `not available — <reason>` when there is no tool or 0 files.
+  Its word budget rises from 544 to 588 for this step: the runner is the only agent in a worktree, so
+  the rule cannot live elsewhere.
+- **Validator:** `validate_fleet_reads_1_35` pins the rules above. Envelope tests added (344 in all).
+- **Smoke guard:** the twelve fixtures mapped to the edited skills (`analysis`, `autorun`, `finalise`,
+  `review`, `orchestrate`; `solve` has none) passed fresh on this version: 12/12 green, 0 cache hits,
+  284/285 assertions. The one red is the guard's known misreading of the envelope suite's
+  `OK (skipped=1)`. No new fixture: `stakes` is a script, covered by envelope tests. That is a smoke
+  guard, not a regression suite.
+
 ## [1.34.0] — 2026-12-13
 
 **A clean spec-review round is no longer read as "not clean" because the spec itself is not ready.**

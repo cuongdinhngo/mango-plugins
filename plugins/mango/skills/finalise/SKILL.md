@@ -292,7 +292,7 @@ goes through `config.tracker.cli` — **never** an MCP.
     ```
     python3 <mango>/scripts/check_lines.py check <work-doc> --phase finalise \
         --tree <the Reviewed at SHA> --base $(git merge-base HEAD <default branch>) \
-        [--size-budget <config.doc_size_budget>]
+        [--size-budget <config.doc_size_budget>] [--code-graph <config.code_graph.mode>]
     ```
 
     **Pass `--tree` — it is the same guard as step 1, on a different artifact.** Step 1 refuses a
@@ -306,9 +306,9 @@ goes through `config.tracker.cli` — **never** an MCP.
     `0` clean · `2` a line FAILED its canonical grammar, a required line was MISSING, or an arithmetic
     gate condition is BROKEN — **the final gate does not close** · `3` nothing failed but something was
     **not checkable** — UNVERIFIED, not clean, and every such line is listed at the gate. Quote the
-    script's counted lines; never restate them and never re-type a line it rejected. **If the script
+    script's counted lines; never restate them or re-type a line it rejected. **If the script
     cannot run**, say so, record `check-lines: could-not-run` in the gate's unverified list, and **do not
-    claim to have checked** — its absence never blocks the gate and never reads as clean.
+    claim to have checked** — its absence never blocks the gate nor reads as clean.
 
     **`--tree` is the `Reviewed at` SHA, not `git rev-parse HEAD`:** step 1 proved only bookkeeping
     lies after it, so a lesson committed after review never turns its evidence stale.

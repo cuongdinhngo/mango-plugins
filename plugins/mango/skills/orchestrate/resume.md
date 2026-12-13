@@ -24,6 +24,8 @@ Run after the human merged PRs. `<mango>`, `<repo>`, `<wt>` and `<default>` are 
      red → `PARK: gate-red`.
    - `substantive` and green → list it as `re-review before merge: <KEY>`.
    Always `git worktree remove --force $T`. The PR branch is not changed.
+3b. `python3 <mango>/scripts/mango_sched.py stakes --repo <repo> --tickets <KEY…> --prs <list> --default <default>`.
+   Print every `STAKES:` line; each `re-review` → list it as `re-review before merge: <KEY>`.
 4. Each `DONE … cleanup worktree`, and `<wt>/bookkeeping-*` once its PR is merged:
    `git -C <worktree> status --porcelain` empty → `git worktree remove <worktree>`; otherwise keep it.
    Print `CLEANUP: <n> removed | <m> kept`.

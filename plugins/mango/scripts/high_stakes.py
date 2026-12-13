@@ -9,8 +9,14 @@ also crosses `/` — the same reading `doctor` uses for a glob that matches no f
 This is the one deterministic decision behind a `--no-reviewer` waiver: `review` waives the reviewer
 only when this script prints `HIGH-STAKES: 0`, or when `--accept-high-stakes` was passed.
 
+In a fleet, one ticket can declare a glob that another ticket's change falls under: neither base
+carries it. `--glob-ref <ref>` (repeatable) adds the `high_stakes_paths` of `.harness.json` as it stands
+at <ref> — the default branch after earlier merges, a sibling ticket's branch — to the globs read from
+the config, and a path matching any of them counts. A ref with no `.harness.json` adds nothing; a ref
+git cannot read, or a file there that does not parse, is could-not-run.
+
 Usage
-  high_stakes.py --base <ref> [--head <ref>] [--repo DIR] [--config FILE]
+  high_stakes.py --base <ref> [--head <ref>] [--repo DIR] [--config FILE] [--glob-ref <ref> …]
 
   --head    default HEAD. --config default <repo>/.harness.json.
 
@@ -34,17 +40,42 @@ class CouldNotRun(Exception):
     pass
 
 
+def _globs_of(config, where):
+    if not isinstance(config, dict):
+        raise CouldNotRun(f"{where} is not a JSON object")
+    globs = config.get("high_stakes_paths", [])
+    if not isinstance(globs, list) or not all(isinstance(g, str) for g in globs):
+        raise CouldNotRun(f"high_stakes_paths in {where} is not a list of strings")
+    return [g for g in globs if g.strip()]
+
+
 def load_globs(config_path):
     """The `high_stakes_paths` list. Absent or empty → []. Unreadable or malformed → CouldNotRun."""
     try:
-        with open(config_path, encoding="utf-8") as fh:
+        with open(config_path, encoding="utf-8-sig") as fh:
             config = json.load(fh)
     except (OSError, ValueError) as exc:
         raise CouldNotRun(f"cannot read {os.path.basename(config_path)}: {exc.__class__.__name__}")
-    globs = config.get("high_stakes_paths", [])
-    if not isinstance(globs, list) or not all(isinstance(g, str) for g in globs):
-        raise CouldNotRun("high_stakes_paths is not a list of strings")
-    return [g for g in globs if g.strip()]
+    return _globs_of(config, os.path.basename(config_path))
+
+
+def globs_at_ref(repo, ref):
+    """The `high_stakes_paths` of `.harness.json` at <ref>. No such file at a readable ref → [].
+    An unreadable ref or a file that does not parse → CouldNotRun, never an empty list."""
+    _git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    proc = subprocess.run(["git", "cat-file", "-e", f"{ref}:.harness.json"], cwd=repo,
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        return []
+    proc = subprocess.run(["git", "show", f"{ref}:.harness.json"], cwd=repo, capture_output=True,
+                          text=True, encoding="utf-8", errors="replace")
+    if proc.returncode != 0:
+        raise CouldNotRun(f"git show {ref}:.harness.json failed (exit {proc.returncode})")
+    try:
+        config = json.loads(proc.stdout.lstrip("\ufeff"))
+    except ValueError as exc:
+        raise CouldNotRun(f"cannot read .harness.json at {ref}: {exc.__class__.__name__}")
+    return _globs_of(config, f".harness.json at {ref}")
 
 
 def _git(repo, *args):
@@ -75,17 +106,22 @@ def match(paths, globs):
     return out
 
 
-def run(repo, base, head="HEAD", config=None):
-    """(exit code, report lines). Never raises: a failure is could-not-run."""
+def run(repo, base, head="HEAD", config=None, glob_refs=()):
+    """(exit code, report lines). Never raises: a failure is could-not-run. `glob_refs` adds the
+    `high_stakes_paths` read at each ref to the config's own (a union, never a replacement)."""
     repo = repo or "."
     try:
         globs = load_globs(config or os.path.join(repo, ".harness.json"))
+        for ref in glob_refs or ():
+            globs += [g for g in globs_at_ref(repo, ref) if g not in globs]
         found = match(changed_paths(repo, base, head), globs) if globs else []
     except CouldNotRun as exc:
         return EXIT_COULD_NOT_RUN, [f"HIGH-STAKES: could-not-run — {exc}"]
     except OSError as exc:
         return EXIT_COULD_NOT_RUN, [f"HIGH-STAKES: could-not-run — {exc.__class__.__name__}"]
     lines = [f"HIGH-STAKES: {len(found)} changed path(s) match high_stakes_paths"]
+    if glob_refs:
+        lines[0] += f" (globs: the config + {len(glob_refs)} ref(s))"
     if not globs:
         lines[0] += " (the key is empty: only the built-in signals apply)"
     lines += [f"  - {path} ({glob})" for path, glob in found]
@@ -105,7 +141,11 @@ def main(argv):
     if not base:
         print(__doc__)
         return EXIT_USAGE
-    code, lines = run(opt("--repo", "."), base, opt("--head", "HEAD") or "HEAD", opt("--config"))
+    refs = [args[i + 1] for i, a in enumerate(args) if a == "--glob-ref" and i + 1 < len(args)]
+    if "--glob-ref" in args and len(refs) != args.count("--glob-ref"):
+        print(__doc__)
+        return EXIT_USAGE
+    code, lines = run(opt("--repo", "."), base, opt("--head", "HEAD") or "HEAD", opt("--config"), refs)
     print("\n".join(lines))
     return code
 

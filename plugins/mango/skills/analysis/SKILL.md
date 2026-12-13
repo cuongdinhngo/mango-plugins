@@ -187,9 +187,9 @@ count, and the requirements matrix.
 
    **Code graph first, when there is one.** `config.code_graph.mode` is `"recommended"` and
    `get_index_status` (code-atlas MCP) reports a present, non-stale index → call `find_callers` or
-   `impact` on each symbol the ticket or the cause names before any grep, and cite each answer like a
-   grep: tool, symbol, `path:line` results, verbatim. Otherwise write `code graph: not available —
-   <reason>` once and proceed. Never blocks; never run `build_or_update_index`.
+   `impact` on each symbol the ticket or the cause names before any grep, one line per answer:
+   `code graph: <tool> <symbol> — <`path:line` results, verbatim>`. Otherwise write
+   `code graph: not available — <reason>` once and proceed. Never blocks; never run `build_or_update_index`.
 9. **Baseline capture — run the verification command once on the untouched checkout
    (detect-not-assume).** Before any change, run `config.test_command` (and any declared lint) **once
    on the untouched checkout** and record the result as a counted artifact:

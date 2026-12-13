@@ -21,7 +21,7 @@ are the verdict** — quote its lines, never restate them, never act on a ticket
 /mango:orchestrate <KEY> … --plan-only      # print the waves and the next actions; run nothing
 /mango:orchestrate <KEY> … --no-reviewer    # seat flags pass through to every runner, recorded per ticket
 /mango:orchestrate inbox <KEY> …            # answer every parked question in one sitting
-/mango:orchestrate resume <KEY> …           # after merges: recheck open PRs, clean up, continue
+/mango:orchestrate resume <KEY> …           # after merges: recheck open PRs and their high-stakes paths, clean up, continue
 ```
 
 ## Ground rules
