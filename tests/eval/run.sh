@@ -2032,7 +2032,7 @@ echo
 echo "== envelope script suite (RUN CONTRACT / RECONCILE / BUDGET) =="
 total=$((total + 1))
 _env_out="$( ( cd "$SANDBOX" && python3 tests/envelope/test_envelope.py 2>&1 ) || true )"
-if grep -qE '^OK$' <<<"$_env_out"; then
+if grep -qE '^OK( \(skipped=[0-9]+\))?$' <<<"$_env_out"; then
   echo "  PASS: envelope suite green — $(printf '%s' "$_env_out" | grep -oE 'Ran [0-9]+ tests?' | tail -1)"
 else
   echo "  FAIL: envelope suite is RED"

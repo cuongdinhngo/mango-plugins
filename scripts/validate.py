@@ -3889,6 +3889,26 @@ def validate_fleet_1_36():
           "reconcile in PR: autorun must put the RECONCILE close block under DISCLOSURE in the PR body")
 
 
+def validate_fleet_1_37():
+    """1.37.0: FLEET ROW measures runner tokens from the host's transcripts, counts parks returned
+    mid-fleet and tickets whose change list outgrew `touches:`; COST rows read a project's own ledger
+    layout; the first STACK after a merge_strategy WARN grant is said at once."""
+    plugin = ROOT / "plugins" / "mango"
+    sched = (plugin / "scripts" / "mango_sched.py").read_text(encoding="utf-8")
+    for field in ("runner_tokens={tokens}", "runner_fresh={fresh}", "parks_during={during}", "touches_short={short}"):
+        check(field in sched, f"fleet row: mango_sched.py row must print `{field.split('=')[0]}=` measured, never typed")
+    check('"--transcripts"' in sched and "found != o[\"runners\"]" in sched,
+          "fleet row: runner_tokens must be unknown when the transcripts found differ from the runners counted")
+    stats = (plugin / "scripts" / "ticket_stats.py").read_text(encoding="utf-8")
+    check("def table_header" in stats and "total|sum" in stats,
+          "cost row: ticket_stats.py must find the Tokens column by header and skip a total row")
+    orch = plugin / "skills" / "orchestrate"
+    check("--transcripts <folder>" in (orch / "fleet-end.md").read_text(encoding="utf-8"),
+          "fleet row: fleet-end must pass --transcripts when the host keeps subagent transcripts")
+    check("First `STACK` after a `merge_strategy \\| WARN` grant" in (orch / "SKILL.md").read_text(encoding="utf-8"),
+          "stack warn: orchestrate must say the merge-commit rule when a STACK appears after a merge_strategy WARN")
+
+
 def validate_code_graph_companion():
     """CA-1: init asks once and never installs; doctor warns, never fails; the example declares the key."""
     plugin = ROOT / "plugins" / "mango"
@@ -4153,6 +4173,7 @@ def main():
     validate_code_graph_in_lifecycle()
     validate_fleet_reads_1_35()
     validate_fleet_1_36()
+    validate_fleet_1_37()
     validate_orchestrate()
     validate_doc_consistency()
 

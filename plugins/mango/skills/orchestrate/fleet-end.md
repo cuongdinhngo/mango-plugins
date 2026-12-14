@@ -30,6 +30,7 @@ When no runner is in flight and the plan has no `ADMIT`, `STACK` or `RESUME`:
    another, "merge after #<n>".
 5. Print the aggregate line the script measures — counts only, never a key, path or name
    (`FLEET ROW: tickets=<n> pr=<n> parked=<n> failed=<n> minutes=<n> …`):
-   `python3 <mango>/scripts/mango_sched.py row --repo <repo> --tickets <KEY…> --prs <list> --fleet-log <the fleet log>`.
-   Its exit `2` → print its line; never estimate `minutes` or type a count. A field printed `unknown:…` stays as printed:
+   `python3 <mango>/scripts/mango_sched.py row --repo <repo> --tickets <KEY…> --prs <list> --fleet-log <the fleet log>`,
+   plus `--transcripts <folder>` when the host keeps this session's subagent transcripts in a folder
+   (Claude Code: `~/.claude/projects/<this project's folder>/`). Its exit `2` → print its line; never estimate `minutes` or type a count. A field printed `unknown:…` stays as printed:
    never replace it with a count you made.

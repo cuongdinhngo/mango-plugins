@@ -32,10 +32,19 @@ happen next. The skill performs every action. The same repo state gives byte-ide
                                                    order; a block already in the checkout's file is skipped; a
                                                    block or target file holding binary content is refused (exit 2)
   row      --tickets K… [--prs FILE] (--fleet-log FILE | --started T [--runners N] [--failed N]) [--now T]
+           [--transcripts DIR]
                                                    the fleet's `FLEET ROW:` line, counts only; minutes measured
                                                    from T (ISO-8601 or epoch seconds), never estimated; the
                                                    fleet log's `START:` line is T, and its `RUNNER:` lines are
-                                                   counted for `runners` and `failed` (a malformed one refuses);
+                                                   counted for `runners`, `failed` and `parks_during` (every
+                                                   park a runner returned, by reason; a malformed line
+                                                   refuses); `runner_tokens` / `runner_fresh` sum the host's
+                                                   transcripts under DIR whose first message is a fleet
+                                                   runner's brief (`TICKET <KEY> · STAGE …`) started at or
+                                                   after T, each message id once — `unknown:` when the
+                                                   transcripts found differ from the runners counted;
+                                                   `touches_short` counts tickets whose Gate-2 change list
+                                                   names a path their `touches:` did not;
                                                    `inbox_answers` counts the Clarifications rows resolved by
                                                    an inbox answer, so a park answered mid-fleet still shows
   changelist --doc FILE                            `CHANGE LIST: readable | …` or `CHANGE LIST: UNREADABLE | …`
@@ -95,7 +104,7 @@ INBOX_ANSWER_RE = re.compile(r"by human \(inbox answer")
 REVIEWER_RE = re.compile(r"REVIEWER:\s*(ON|OFF)\b([^\n]*)")
 SETUP_FAILED_RE = re.compile(r"^SETUP FAILED:\s*(\S+)\s*\|\s*exit\s+(\d+)\s*\|\s*(.+?)\s*$", re.M)
 RUNNER_LINE_RE = re.compile(r"^RUNNER:\s*(\S+)\s*\|\s*(plan|build)\s*\|\s*(g2|pr-open|parked|failed)\s*\|"
-                            r"\s*park\s+\S+\s*\|\s*pr\s+\S+")
+                            r"\s*park\s+(\S+)\s*\|\s*pr\s+\S+")
 START_LINE_RE = re.compile(r"^START:\s*(\S+)\s*$", re.M)
 BINARY_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 DEFAULTS = {"k_build": 2, "k_plan": 3, "mergeable_globs": [], "deferred_files": [], "serial_classes": {},
@@ -1258,6 +1267,65 @@ def unknown_or(count, missing, section):
     return count if not missing else f"unknown:no-{section}-section-in-{missing}-doc(s)"
 
 
+BRIEF_RE = re.compile(r"^\s*TICKET\s+(\S+)\s+·\s+STAGE\s+(plan|build)\b")
+
+
+def first_user_text(path):
+    """(timestamp, text) of a JSONL transcript's first user message, or (None, "")."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if rec.get("type") != "user":
+                    continue
+                content = (rec.get("message") or {}).get("content")
+                if isinstance(content, list):
+                    content = "".join(c.get("text", "") for c in content if isinstance(c, dict))
+                return rec.get("timestamp"), content if isinstance(content, str) else ""
+    except OSError:
+        pass
+    return None, ""
+
+
+def transcript_tokens(path):
+    """(total, fresh) over a transcript's assistant messages, each message id counted once (its last
+    record). total = input + cache creation + cache read + output; fresh = input + cache creation."""
+    usage = {}
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            msg = rec.get("message") or {}
+            if rec.get("type") == "assistant" and isinstance(msg.get("usage"), dict):
+                usage[msg.get("id") or len(usage)] = msg["usage"]
+    num = lambda u, k: u.get(k) if isinstance(u.get(k), int) else 0  # noqa: E731
+    fresh = sum(num(u, "input_tokens") + num(u, "cache_creation_input_tokens") for u in usage.values())
+    total = fresh + sum(num(u, "cache_read_input_tokens") + num(u, "output_tokens") for u in usage.values())
+    return total, fresh
+
+
+def runner_tokens(folder, keys, start):
+    """(total, fresh, transcripts found) for the fleet's runner transcripts under `folder`."""
+    total = fresh = found = 0
+    for root, _, names in os.walk(folder):
+        for name in names:
+            path = os.path.join(root, name)
+            if not name.endswith(".jsonl") or os.path.getmtime(path) < start:
+                continue
+            when_, text = first_user_text(path)
+            m = BRIEF_RE.match(text or "")
+            if not m or m.group(1) not in keys or when(when_ or "") is None or when(when_) < start:
+                continue
+            t, f = transcript_tokens(path)
+            total, fresh, found = total + t, fresh + f, found + 1
+    return total, fresh, found
+
+
 def cmd_row(S, repo, o):
     """`FLEET ROW:` — counts only. Minutes are measured from the start the caller recorded; a start that
     cannot be read refuses the line rather than printing an estimate."""
@@ -1267,7 +1335,7 @@ def cmd_row(S, repo, o):
             print(f"mango_sched: REFUSED — --fleet-log {o['fleet_log']!r} cannot be read")
             return 2
         m = START_LINE_RE.search(log)
-        o = dict(o, started=m.group(1) if m else "", runners=0, failed=0)
+        o = dict(o, started=m.group(1) if m else "", runners=0, failed=0, parks_during={})
         for ln in log.splitlines():
             if not ln.strip().startswith("RUNNER:"):
                 continue
@@ -1278,6 +1346,9 @@ def cmd_row(S, repo, o):
             if r.group(1) in S["tickets"]:
                 o["runners"] += 1
                 o["failed"] += r.group(3) == "failed"
+                if r.group(3) == "parked":
+                    reason = r.group(4)
+                    o["parks_during"][reason] = o["parks_during"].get(reason, 0) + 1
     start = when(o["started"])
     now = when(o["now"]) if o["now"] else datetime.datetime.now(datetime.timezone.utc).timestamp()
     if start is None or now is None or now < start:
@@ -1304,12 +1375,25 @@ def cmd_row(S, repo, o):
         blocks += len(DEFERRED_RE.findall(doc_section(doc, "Phase 5")))
         answers += sum(1 for ln in doc_section(doc, "Clarifications").splitlines() if INBOX_ANSWER_RE.search(ln))
     pr = sum(1 for k in T if T[k]["pr"] and T[k]["pr"]["state"] in ("OPEN", "MERGED"))
+    # A ticket whose Gate-2 change list names a path its `touches:` did not: the fleet's shape (and its
+    # forecast) was built on fewer files than the ticket changed. Counted only where both exist.
+    short = sum(1 for k in T if T[k]["touches"] and T[k]["paths"] is not None
+                and set(T[k]["paths"]) - set(T[k]["touches"]))
+    tokens = fresh = "unmeasured"
+    if o.get("transcripts"):
+        total, fr, found = runner_tokens(o["transcripts"], set(T), start)
+        if o["runners"] is None or found != o["runners"]:
+            tokens = fresh = f"unknown:found-{found}-of-{o['runners'] if o['runners'] is not None else 'unmeasured'}-runner-transcript(s)"
+        else:
+            tokens, fresh = total, fr
+    during = o.get("parks_during")
+    during = "unmeasured" if during is None else (",".join(f"{r}:{n}" for r, n in sorted(during.items())) or "none")
     print(f"FLEET ROW: tickets={len(T)} pr={pr} parked={sum(parks.values())} failed={o['failed']} "
           f"minutes={int((now - start) // 60)} runners={o['runners'] if o['runners'] is not None else 'unmeasured'} "
-          f"runner_tokens=unmeasured "
-          f"parks={','.join(f'{r}:{n}' for r, n in sorted(parks.items())) or 'none'} "
+          f"runner_tokens={tokens} runner_fresh={fresh} "
+          f"parks={','.join(f'{r}:{n}' for r, n in sorted(parks.items())) or 'none'} parks_during={during} "
           f"deferred_blocks={unknown_or(blocks, no_phase5, 'Phase-5')} "
-          f"inbox_answers={unknown_or(answers, no_clar, 'Clarifications')}")
+          f"inbox_answers={unknown_or(answers, no_clar, 'Clarifications')} touches_short={short}")
     return 0
 
 
@@ -1338,7 +1422,7 @@ def parse(argv):
     cmd, rest = argv[0], list(argv[1:])
     opts = {"repo": ".", "tickets": [], "prs": None, "running": {}, "k_build": None, "k_plan": None,
             "json": False, "default": "main", "key": None, "collector": None, "started": None, "now": None,
-            "runners": None, "failed": 0, "failed_given": False, "fleet_log": None, "doc": None,
+            "runners": None, "failed": 0, "failed_given": False, "fleet_log": None, "transcripts": None, "doc": None,
             "merge_settings": None, "accept_external": {}}
     if cmd == "explain" and rest and not rest[0].startswith("--"):
         opts["key"] = rest.pop(0)
@@ -1371,7 +1455,8 @@ def parse(argv):
             continue
         if a == "--json":
             opts["json"] = True
-        elif a in ("--repo", "--prs", "--default", "--started", "--now", "--doc", "--merge-settings", "--fleet-log"):
+        elif a in ("--repo", "--prs", "--default", "--started", "--now", "--doc", "--merge-settings", "--fleet-log",
+                   "--transcripts"):
             opts[a[2:].replace("-", "_")] = rest[i + 1]
             i += 1
         elif a in ("--k-build", "--k-plan", "--collector", "--runners", "--failed"):

@@ -623,6 +623,18 @@ hidden.
 - `RECONCILE` ran at close in every runner, but only `DISCLOSURE` reached the PR body, so the morning
   reader could not see it held.
 
+## orchestrate — why the fleet row measures tokens and mid-fleet parks (v1.37.0)
+
+The fifth anchor fleet's retro (mango 1.34.0) found its `FLEET ROW` wrong in three fields after 1.36.0
+fixed `runners`: `runner_tokens=unmeasured` while the host's transcripts held the figure (66.8M, 1.9M
+fresh), `parks=none` while three tickets had parked and been answered mid-fleet, and nothing explained
+a 1.27× speed-up against a 1.64–1.86× forecast until the retro compared each Gate-2 change list with its
+`touches:`. Its COST rows printed `unknown` for dispatch tokens and files on all three docs: the runners
+kept a ledger with the Tokens column elsewhere, a bold total row, and the reviewed files listed under
+the `Reviewed at` line. Each was recovered by hand from scratch copies. A retro that rebuilds a number
+by hand is a retro whose number nobody else can reproduce, so the measurements moved into the scripts;
+a transcript count that does not match the runners counted stays `unknown` rather than a partial sum.
+
 ## orchestrate — why the high-stakes check reads the whole fleet (v1.35.0)
 
 - In the fifth fleet, one ticket added a file to `high_stakes_paths`, and another ticket of the same
