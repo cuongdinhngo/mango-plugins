@@ -3373,8 +3373,9 @@ class TestSchedHumanLoad(unittest.TestCase):
                           "--runners", "4", prs=prs)
         self.assertEqual(code, 0, out)
         self.assertEqual(out.strip(), "FLEET ROW: tickets=3 pr=1 parked=2 failed=0 minutes=125 runners=4 "
-                                      "runner_tokens=unmeasured parks=gate-red:1,want-decision:1 deferred_blocks=1 "
-                                      "inbox_answers=0")
+                                      "runner_tokens=unmeasured runner_fresh=unmeasured "
+                                      "parks=gate-red:1,want-decision:1 parks_during=unmeasured deferred_blocks=1 "
+                                      "inbox_answers=0 touches_short=0")
         self.assertNotIn("PROJ-", out, "counts only, never a key")
         out, code = r.run("row", "--started", "about an hour ago", prs=prs)
         self.assertEqual(code, 2, out)
@@ -3471,7 +3472,7 @@ class TestSchedAskFirst(unittest.TestCase):
         out, code = r.run("row", "--started", "2026-11-28T01:00:00Z", "--now", "2026-11-28T02:00:00Z", prs=[])
         self.assertEqual(code, 0, out)
         self.assertIn("parked=0 ", out, "the park is over at fleet end")
-        self.assertTrue(out.strip().endswith("inbox_answers=2"), out)
+        self.assertIn(" inbox_answers=2 ", out.strip() + " ")
 
 
 class TestSchedRestack(unittest.TestCase):
@@ -3850,7 +3851,7 @@ class TestHeadingDepth(unittest.TestCase):
         r.plan_doc("PROJ-1", ["a.py"], extra="### Clarifications\n\n- W1 → yes, by human (inbox answer)\n")
         out, code = r.run("row", "--started", "2026-11-28T01:00:00Z", "--now", "2026-11-28T02:00:00Z", prs=[])
         self.assertEqual(code, 0, out)
-        self.assertTrue(out.strip().endswith("inbox_answers=1"), out)
+        self.assertIn(" inbox_answers=1 ", out + " ")
 
     def test_fleet_row_prints_unknown_when_a_doc_has_no_clarifications_section(self):
         r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
@@ -3870,12 +3871,53 @@ class TestHeadingDepth(unittest.TestCase):
         plain = doc.replace("**Gate ", "Gate ").replace(" status:**", " status:")
         self.assertEqual(ticket_stats.stats(plain)[0]["gates"], ticket_stats.stats(doc)[0]["gates"])
 
+    def test_fleet_row_counts_tickets_whose_change_list_outgrew_touches(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": [], "PROJ-3": []})
+        for key in ("PROJ-1", "PROJ-2"):
+            Path(r.dir, "docs", "tickets", f"{key}.md").write_text(f"---\ndepends_on: []\ntouches: [a.py]\n---\n# {key}\n",
+                                                                   encoding="utf-8")
+        git(r.dir, "commit", "-qam", "touches")
+        r.plan_doc("PROJ-1", ["a.py"])
+        r.plan_doc("PROJ-2", ["a.py", "main.py"])
+        r.plan_doc("PROJ-3", ["b.py"])
+        out, code = r.run("row", "--started", "2026-11-28T01:00:00Z", "--now", "2026-11-28T02:00:00Z", prs=[])
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.strip().endswith(" touches_short=1"), "PROJ-3 declared none, so it is not counted")
+
     def test_a_nested_section_keeps_its_lines_in_the_enclosing_section(self):
         secs = ticket_stats.sections("hdr\n## A\na1\n### B\nb1\n## C\nc1\n")
         self.assertEqual(secs[""], ["hdr"])
         self.assertEqual(secs["A"], ["a1", "### B", "b1"])
         self.assertEqual(secs["B"], ["b1"])
         self.assertEqual(secs["C"], ["c1"])
+
+
+class TestCostRowLayouts(unittest.TestCase):
+    """1.37.0 — a ledger in the project's own column order, a total row, emphasis, and a reviewed-files
+    list written under the `Reviewed at` line are read; nothing is guessed."""
+
+    LEDGER = ("## Cost ledger\n\n| Phase | Tokens | Who | Round |\n|---|---|---|---|\n"
+              "| 2 | `1,000` | challenger | 1 |\n| 4 | **2000** | reviewer | 1 |\n"
+              "| 4 | unmeasured (blocking retrieval) | seat | 2 |\n| **Total** | **3,000** | | |\n")
+
+    def test_the_tokens_column_is_found_by_its_header_and_a_total_row_is_not_a_dispatch(self):
+        dispatches, tokens, unmeasured = ticket_stats.read_ledger(self.LEDGER.splitlines())
+        self.assertEqual((dispatches, tokens, unmeasured), (3, 3000, 1))
+
+    def test_the_template_layout_still_reads_the_fourth_column(self):
+        lines = ["| Phase | Subagent / dispatch | Round | Tokens | Optimizer |", "|---|---|---|---|---|",
+                 "| 2 | challenger | 1 | 500 | — |"]
+        self.assertEqual(ticket_stats.read_ledger(lines), (1, 500, 0))
+
+    def test_an_unreadable_token_cell_is_unknown_never_a_partial_sum(self):
+        lines = ["| Phase | Tokens |", "|---|---|", "| 2 | 500 |", "| 4 | about 2k |"]
+        self.assertEqual(ticket_stats.read_ledger(lines), (2, None, 0))
+
+    def test_reviewed_files_listed_under_the_reviewed_at_line_are_counted(self):
+        review = ["**Reviewed at** `abc1234`", "Reviewed files:", "- `a.py`", "- `b/c.py`", "## Next"]
+        self.assertEqual(ticket_stats.read_files(review), 2)
+        self.assertEqual(ticket_stats.read_files(["Reviewed at abc · reviewed files: `a.py`, `b.py`"]), 2)
+        self.assertIsNone(ticket_stats.read_files(["Reviewed at abc"]), "no list → unknown, never 0")
 
 
 class TestDisclosureSeedRepo(unittest.TestCase):
@@ -4095,6 +4137,46 @@ class TestFleetLog(unittest.TestCase):
         out, code = r.run("row", "--fleet-log", f, "--now", "2026-12-13T07:47:00Z")
         self.assertEqual(code, 0, out)
         self.assertIn("failed=1 minutes=107 runners=4 ", out, "PROJ-9 is not in --tickets")
+
+    def test_parks_returned_mid_fleet_are_counted_by_reason(self):
+        r, f = self.fleet(self.LOG)
+        out, _ = r.run("row", "--fleet-log", f, "--now", "2026-12-13T07:47:00Z")
+        self.assertIn(" parks=none parks_during=want-decision:1 ", out, "a park answered mid-fleet still shows")
+
+    @staticmethod
+    def transcript(folder, name, brief, stamp, usages):
+        os.makedirs(folder, exist_ok=True)
+        lines = [json.dumps({"type": "user", "timestamp": stamp, "message": {"role": "user", "content": brief}})]
+        for mid, (inp, create, read, out) in usages:
+            usage = {"input_tokens": inp, "cache_creation_input_tokens": create, "cache_read_input_tokens": read,
+                     "output_tokens": out}
+            lines.append(json.dumps({"type": "assistant", "timestamp": stamp,
+                                     "message": {"id": mid, "usage": usage}}))
+        Path(folder, name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def test_runner_tokens_are_summed_from_the_runners_transcripts_only(self):
+        log = ("START: 2026-12-13T06:00:00Z\nRUNNER: PROJ-1 | plan | g2 | park none | pr none\n"
+               "RUNNER: PROJ-2 | build | pr-open | park none | pr 8\n")
+        r, f = self.fleet(log)
+        d = os.path.join(r.dir, ".git", "transcripts", "s1", "subagents")
+        self.transcript(d, "a1.jsonl", "TICKET PROJ-1 · STAGE plan · WORKTREE /w · BASE main", "2026-12-13T06:01:00Z",
+                        [("m1", (10, 100, 1000, 5)), ("m1", (10, 100, 1000, 5)), ("m2", (1, 0, 50, 2))])
+        self.transcript(d, "a2.jsonl", [{"type": "text", "text": "TICKET PROJ-2 · STAGE build · WORKTREE /w"}],
+                        "2026-12-13T06:30:00Z", [("m3", (2, 20, 200, 8))])
+        self.transcript(d, "seat.jsonl", "Review the diff", "2026-12-13T06:31:00Z", [("m4", (9, 9, 9, 9))])
+        self.transcript(d, "old.jsonl", "TICKET PROJ-1 · STAGE plan", "2026-12-12T06:00:00Z", [("m5", (9, 9, 9, 9))])
+        out, code = r.run("row", "--fleet-log", f, "--now", "2026-12-13T07:00:00Z", "--transcripts",
+                          os.path.join(r.dir, ".git", "transcripts"))
+        self.assertEqual(code, 0, out)
+        self.assertIn(" runner_tokens=1398 runner_fresh=133 ", out,
+                      "each message id once; a seat's and an earlier fleet's transcript are not runners")
+
+    def test_a_missing_runner_transcript_is_unknown_never_a_partial_sum(self):
+        r, f = self.fleet(self.LOG)
+        d = os.path.join(r.dir, ".git", "t")
+        self.transcript(d, "a1.jsonl", "TICKET PROJ-1 · STAGE plan", "2026-12-13T06:01:00Z", [("m1", (1, 1, 1, 1))])
+        out, _ = r.run("row", "--fleet-log", f, "--now", "2026-12-13T07:47:00Z", "--transcripts", d)
+        self.assertIn(" runner_tokens=unknown:found-1-of-4-runner-transcript(s) ", out)
 
     def test_a_malformed_runner_line_refuses(self):
         r, f = self.fleet(self.LOG + "RUNNER: PROJ-1 build done\n")

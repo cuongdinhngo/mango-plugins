@@ -16,10 +16,13 @@ the project: a human reads the row before it goes anywhere else.
 Where each field comes from (the doc's own records; nothing is estimated):
   lane            `TIER: lite` -> quick. `TIER: full` with a `DISCLOSURE` line under `## Phase 5` ->
                   autorun; otherwise full. `--lane` overrides it.
-  scope           the `SCOPE:` letter / the number of files on the `Reviewed at` line.
+  scope           the `SCOPE:` letter / the number of `` `path` `` items after `reviewed files:` on the
+                  `Reviewed at` line or the three lines under it.
   dispatches      rows of the `Cost ledger` table. A section is found under a heading of any level
                   from `##` to `######`, so a doc that writes `### Cost ledger` is read the same.
-  dispatch_tokens the sum of their Tokens cells; unmeasured = cells marked `unmeasured`.
+  dispatch_tokens the sum of their Tokens cells (the column headed `Tokens`, the 4th when none is; a
+                  `Total` row is not a dispatch; `**` and backticks are ignored); unmeasured = cells
+                  marked `unmeasured`.
   gates           `Gate <n> status:` lines that read `cleared`, bold or plain (in autorun, closed on
                   artifacts).
   not_met         raised = `not met` on the first `CHALLENGER VERDICT` line; `n/a` on the lite lane
@@ -130,14 +133,39 @@ def table_rows(lines):
     return rows
 
 
+def table_header(lines):
+    """The header cells of the first markdown table in `lines` (the row above its separator), or []."""
+    prev = None
+    for line in lines:
+        s = line.strip()
+        if not s.startswith("|"):
+            prev = None
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if all(re.fullmatch(r":?-+:?", c) for c in cells if c) and any(cells):
+            return prev or []
+        prev = cells
+    return []
+
+
+def bare(cell):
+    """A cell without markdown emphasis or code ticks: `**12,345**` / `` `12345` `` -> 12,345."""
+    return re.sub(r"[*`]", "", cell).strip()
+
+
 def read_ledger(lines):
-    """(dispatches, tokens, unmeasured) from the Cost ledger table; tokens None if a cell is unreadable."""
-    rows = table_rows(lines)
+    """(dispatches, tokens, unmeasured) from the Cost ledger table; tokens None if a cell is unreadable.
+    The Tokens column is found by its header (the template's 4th column when none says `token`); a
+    total row (`Total`, `Sum`, `Σ`) is not a dispatch."""
     if not lines or not any(line.strip().startswith("|") for line in lines):
         return None, None, None
+    header = [bare(c).lower() for c in table_header(lines)]
+    col = next((i for i, h in enumerate(header) if "token" in h), 3)
+    rows = [r for r in table_rows(lines)
+            if not re.match(r"(total|sum|σ)\b", bare(r[0]).lower() if r else "")]
     total, unmeasured, readable = 0, 0, True
     for cells in rows:
-        cell = cells[3] if len(cells) > 3 else ""
+        cell = bare(cells[col]) if len(cells) > col else ""
         number = cell.replace(",", "").replace("_", "")
         if re.fullmatch(r"\d+", number):
             total += int(number)
@@ -149,10 +177,16 @@ def read_ledger(lines):
 
 
 def read_files(review):
-    for line in review:
-        if "Reviewed at" in line and "reviewed files:" in line:
-            listed = line.split("reviewed files:", 1)[1]
-            return len(re.findall(r"`[^`]+`", listed)) or None
+    """The number of files on the `Reviewed at` record: `` `path` `` items after `reviewed files:`, on
+    that line or within the next three (a list written under it), any case."""
+    for i, line in enumerate(review):
+        if "reviewed at" not in line.lower():
+            continue
+        for j in range(i, min(i + 4, len(review))):
+            m = re.search(r"reviewed files:(.*)", review[j], re.I)
+            if m:
+                listed = m.group(1) + "".join(review[j + 1:i + 4])
+                return len(re.findall(r"`[^`\s]+`", listed)) or None
     return None
 
 

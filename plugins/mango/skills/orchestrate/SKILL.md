@@ -99,7 +99,7 @@ Use `config.pr_host`'s equivalent of the PR list when it is not `gh`; no PR host
 | Line | Action |
 |---|---|
 | `ADMIT \| plan \| base <B>` | `git -C <repo> worktree add --detach <wt>/<KEY> <B>` (`default` = the default branch); copy each `orchestrate.env_include` file; run `orchestrate.worktree_setup` inside it. Dispatch a runner, STAGE plan |
-| `ADMIT \| build \| base <B>` · `STACK \| build on <X> \| base <B>` | If the worktree's HEAD is not `<B>`: `git -C <worktree> checkout --detach <B>`; a refusal → write `PARK: conflict` in that ticket's doc. Dispatch a runner, STAGE build |
+| `ADMIT \| build \| base <B>` · `STACK \| build on <X> \| base <B>` | If the worktree's HEAD is not `<B>`: `git -C <worktree> checkout --detach <B>`; a refusal → write `PARK: conflict` in that ticket's doc. Dispatch a runner, STAGE build. First `STACK` after a `merge_strategy \| WARN` grant → tell the chat now: merge `<X>`'s PR with a merge commit |
 | `RESUME \| plan\|build \| base <B>` | Dispatch a runner for that stage in the existing worktree |
 | any build line with `rebase from <B0>@<sha>` | First move the branch: `git -C <worktree> rebase --onto <B> <sha>` (`default` = `origin/<default>`). Only when `git ls-remote --heads <the contract's remote> <branch>` prints nothing; a pushed branch, or a conflict (`git rebase --abort`) → `PARK: conflict`. Then dispatch with BASE `<B>` |
 | `WAIT` · `RUNNING` · `PARKED` · `DONE` | Nothing now; `DONE … cleanup worktree` is handled by `resume` |
@@ -140,8 +140,7 @@ same reply** — never tell the human to type the `inbox` command.
 ## Fleet end
 
 When no runner is in flight and the plan has no `ADMIT`, `STACK` or `RESUME`: **READ
-`<mango>/skills/orchestrate/fleet-end.md` NOW** and follow it — the collector, the merge order, the
-merge checklist and the `FLEET ROW: tickets=…` line. It is a mandatory read; never end a fleet from memory.
+`<mango>/skills/orchestrate/fleet-end.md` NOW** and follow it. A mandatory read; never end a fleet from memory.
 
 ## `inbox`
 
@@ -166,8 +165,7 @@ questions, recorded `by human (inbox answer — accepted the recommendation)`.
 
 ## `resume`
 
-**READ `<mango>/skills/orchestrate/resume.md` NOW** and follow it — the prepared merge after a squashed
-base, the recheck, the cleanup. A mandatory read; never resume from memory. **Nothing is pushed** but the
+**READ `<mango>/skills/orchestrate/resume.md` NOW** and follow it. A mandatory read; never resume from memory. **Nothing is pushed** but the
 prepared merge the human said yes to.
 
 ## Non-negotiables

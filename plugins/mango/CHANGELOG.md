@@ -5,6 +5,48 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.37.0] — 2026-12-14
+
+**`FLEET ROW` and the COST rows now measure what the fifth anchor fleet's retro had to measure by
+hand: runner tokens, parks that came and went mid-fleet, change lists that outgrew `touches:`, and the
+token and file counts of a working doc written in the project's own layout.** That retro rebuilt
+`runner_tokens` from the host's transcripts (66.8M against `unmeasured`), counted 3 mid-fleet parks
+against `parks=none`, and re-ran `ticket_stats.py` on scratch copies to recover fields it printed
+`unknown`. This version closes the last mango-side items of that retro, so the next retro reads its
+numbers from mango's own lines.
+
+- **Added (`mango_sched.py row --transcripts DIR`):** `runner_tokens=<n> runner_fresh=<n>`, summed over
+  the host's subagent transcripts under DIR whose first message is a fleet runner's brief
+  (`TICKET <KEY> · STAGE …`) for a ticket of this fleet, started at or after the fleet log's `START:`.
+  Each message id counts once; total = input + cache creation + cache read + output, fresh = input +
+  cache creation. When the transcripts found differ from the `RUNNER:` lines counted, both fields print
+  `unknown:found-<n>-of-<m>-runner-transcript(s)`, never a partial sum. Without `--transcripts` they stay
+  `unmeasured`. `fleet-end` passes it when the host keeps such a folder.
+- **Added (`mango_sched.py row`):** `parks_during=<reason>:<n>,…` counts every park a runner returned
+  (its `RUNNER: … | parked | park <reason> | …` line in the fleet log), so a park answered before fleet
+  end still shows; `parks=` keeps the end state. `touches_short=<n>` counts tickets whose Gate-2 change
+  list names a path their `touches:` did not — the cause of the fifth fleet's 1.27× against a 1.64–1.86×
+  forecast.
+- **Changed (`ticket_stats.py`):** the Cost ledger's Tokens column is found by its header (the 4th
+  column when no header says `token`), a `Total`/`Sum` row is not counted as a dispatch, and `**` and
+  backticks around a number are ignored. The reviewed-files count also reads a `` `path` `` list written
+  under the `Reviewed at` line (up to three lines), any case. An unreadable cell still makes the field
+  `unknown`.
+- **Changed (`orchestrate`):** the fleet's first `STACK` after a grant whose question quoted
+  `merge_strategy | WARN` is said in chat at once: merge the base PR with a merge commit. The fifth
+  fleet's handover recommended `start` beside that WARN; the stack appeared only after Gate 2. The
+  fleet-end and resume pointers lose their content summaries (the pages they point to are read in full)
+  to keep the page under its word limit.
+- **Validator:** `validate_fleet_1_37` pins the rules above. Envelope tests added (8; 364 in all); three
+  older `FLEET ROW` assertions now match a field by name rather than as the line's last field.
+- **Fixed (smoke guard, `tests/eval/run.sh`):** the envelope-suite check accepted only a bare `OK`, so
+  `OK (skipped=<n>)` — the suite's result on a host that skips a git-version test — read as RED, one false
+  failure on every Windows run. It now accepts that line too; `FAILED …` is still RED.
+- **Smoke guard:** the seven fixtures mapped to the edited skill (`orchestrate`) passed fresh on this
+  version: 7/7 green, 0 cache hits, 256/256 assertions, the envelope suite included (`Ran 364 tests`).
+  No new fixture: the new `FLEET ROW` fields and the COST-row reads are script output, covered by
+  envelope tests. That is a smoke guard, not a regression suite.
+
 ## [1.36.0] — 2026-12-13
 
 **Two PRs that both add rows to a `mergeable_globs` file no longer surprise the human with a conflict at
