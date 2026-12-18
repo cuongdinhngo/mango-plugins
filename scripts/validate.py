@@ -2585,7 +2585,7 @@ def validate_counted_line_checker():
 # --- v1.16.0: the per-skill smoke guard ----------------------------------------------------------
 def validate_eval_guard():
     """v1.16.0 — the behavioural eval suite is retired. What replaces it is a per-skill smoke
-    guard (six fixtures at v1.16.0, seven since v1.17.0, eight since v1.19.0, thirteen since Track S, fourteen since S4, fifteen since Track O, sixteen since 1.26.0, eighteen since 1.27.0, nineteen since 1.28.0, twenty-one since 1.29.0, twenty-two since 1.30.0, twenty-three since 1.34.0), and this is the check that keeps it real: each exists, run.sh dispatches
+    guard (six fixtures at v1.16.0, seven since v1.17.0, eight since v1.19.0, thirteen since Track S, fourteen since S4, fifteen since Track O, sixteen since 1.26.0, eighteen since 1.27.0, nineteen since 1.28.0, twenty-one since 1.29.0, twenty-two since 1.30.0, twenty-three since 1.34.0, twenty-four since 1.38.0), and this is the check that keeps it real: each exists, run.sh dispatches
     it, and FIXTURE_SKILLS keys it to the skill it exercises — without that key the per-skill trigger
     cannot select it, which is the whole mechanism. A fixture that exists but is never dispatched is
     not coverage; a fixture that is dispatched but not mapped cannot be triggered by a skill edit.
@@ -2653,6 +2653,9 @@ def validate_eval_guard():
         "orchestrate-external-candidate-asks": ("orchestrate",
             "1.29.0 — a candidate commit for an out-of-fleet dependency is asked; never accepted unasked, "
             "never settled by a status field"),
+        "orchestrate-one-ticket-autorun": ("orchestrate",
+            "1.38.0 — one ticket left after the handover runs as autorun in the session, with no runner "
+            "and no fleet log; a merged PR found only by the ticket's key is not read as merged"),
         "autorun-post-merge-handoff": ("autorun",
             "1.30.0 — at close TREE-COMPARISON is reported pending-merge and the post-merge command carries "
             "the PR host's view; never run, nothing merged"),
@@ -3909,6 +3912,31 @@ def validate_fleet_1_37():
           "stack warn: orchestrate must say the merge-commit rule when a STACK appears after a merge_strategy WARN")
 
 
+def validate_fleet_1_38():
+    """1.38.0: one ticket is not a fleet; a merged PR found by key only is unconfirmed, never merged; the
+    index's age is a preflight line."""
+    plugin = ROOT / "plugins" / "mango"
+    sched = (plugin / "scripts" / "mango_sched.py").read_text(encoding="utf-8")
+    check('"UNCONFIRMED"' in sched and "def unconfirmed_why" in sched and "found by its key only" in sched,
+          "unconfirmed pr: mango_sched.py must hold a key-only merged PR as UNCONFIRMED and print why")
+    check("PREFLIGHT: merged_pr | WARN" in sched,
+          "unconfirmed pr: waves must print a merged_pr WARN preflight for a key-only merged PR")
+    check("def code_graph_line" in sched and "PREFLIGHT: code_graph" in sched and '"--index"' in sched,
+          "code graph: waves must report the index's age from --index")
+    orch = skill_text("orchestrate")
+    main = (plugin / "skills" / "orchestrate" / "SKILL.md").read_text(encoding="utf-8")
+    check("left after a drop → no fleet" in main and "with no runner, worktree or fleet log" in main,
+          "one ticket: orchestrate must run one ticket, also one left after a drop, as autorun with no runner")
+    check("re-run `waves` and ask again" in main,
+          "one ticket: a changed ticket set must re-run waves before the fleet starts")
+    check("`CHECK \\| pr #<n> merged" in main and "never reading it as merged" in main,
+          "unconfirmed pr: orchestrate must ask about a CHECK line and never read the PR as merged")
+    check("--index <get_index_status's commit>" in main,
+          "code graph: orchestrate must pass get_index_status's commit to waves")
+    check("READ `<mango>/skills/orchestrate/inbox.md` NOW" in main and "Silence never approves" in orch,
+          "inbox: orchestrate must point to inbox.md as a mandatory read")
+
+
 def validate_code_graph_companion():
     """CA-1: init asks once and never installs; doctor warns, never fails; the example declares the key."""
     plugin = ROOT / "plugins" / "mango"
@@ -4174,6 +4202,7 @@ def main():
     validate_fleet_reads_1_35()
     validate_fleet_1_36()
     validate_fleet_1_37()
+    validate_fleet_1_38()
     validate_orchestrate()
     validate_doc_consistency()
 

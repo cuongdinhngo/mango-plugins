@@ -3442,7 +3442,8 @@ class TestSchedAskFirst(unittest.TestCase):
             r.plan_doc(k, [f"`{f}`"])
         out, _ = r.run("waves", *self.settings(r, self.ALL_ON))
         self.assertIn("PREFLIGHT: merge_settings | WARN", out, "the warning is printed even when it holds nothing")
-        self.assertEqual(self.handover(out), "HANDOVER: recommend start | no preflight warning")
+        self.assertEqual(self.handover(out), "HANDOVER: recommend start | merge_strategy WARN, merge_settings WARN do not apply: no lane stacks",
+                         "a start beside a WARN names the WARN it sets aside, never 'no preflight warning'")
 
     def test_other_warnings_and_an_estimate_still_recommend_fixing_first(self):
         r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": []})
@@ -4191,6 +4192,93 @@ class TestFleetLog(unittest.TestCase):
         r, f = self.fleet(self.LOG)
         out, code = r.run("row", "--fleet-log", f, "--runners", "7")
         self.assertEqual(code, 1, "--fleet-log with a typed count is a usage error")
+
+
+class TestSchedRetroFixes(unittest.TestCase):
+    """1.38.0 — a merged PR that only names the key is not proof the ticket is done; the planned build
+    after Gate 2 is not reported as a lost run; the handover reads how far the code-graph index is behind."""
+
+    KICKOFF = [{"number": 2, "state": "MERGED", "headRefName": "docs/PROJ-1-kickoff"}]
+
+    def ready(self, deps, **extra):
+        r = SchedRepo(self, deps, harness={**SCHED_HARNESS, **extra, "orchestrate": {
+            **SCHED_HARNESS["orchestrate"], "worktree_setup": "true"}})
+        Path(r.dir, ".gitignore").write_text(".worktrees/\n", encoding="utf-8")
+        return r
+
+    def test_a_merged_pr_found_only_by_its_key_with_no_gate_2_is_checked_not_done(self):
+        r = SchedRepo(self, {"PROJ-1": [], "PROJ-2": ["PROJ-1"]})
+        out, code = r.run("plan", prs=self.KICKOFF)
+        self.assertEqual(code, 0, out)
+        line = sched_line(out, "PROJ-1")
+        self.assertIn("CHECK | pr #2 merged on docs/PROJ-1-kickoff, found by its key only", line)
+        self.assertNotIn("DONE", line)
+        self.assertIn("merged 0", out, "an unconfirmed PR is never counted merged")
+        self.assertIn("WAIT | depends on PROJ-1", sched_line(out, "PROJ-2"), "its dependants are held")
+
+    def test_a_merged_pr_found_by_its_key_is_done_when_the_doc_records_gate_2(self):
+        r = SchedRepo(self, {"PROJ-1": []})
+        Path(r.dir, "docs", "tickets", "PROJ-1.work.md").write_text(sched_doc("PROJ-1", ["a.py"]), encoding="utf-8")
+        out, _ = r.run("plan", prs=self.KICKOFF)
+        self.assertIn("DONE | pr #2 merged", sched_line(out, "PROJ-1"))
+
+    def test_an_open_pr_wins_over_an_older_closed_one_naming_the_same_key(self):
+        r = SchedRepo(self, {"PROJ-1": []})
+        prs = [{"number": 3, "state": "CLOSED", "headRefName": "feat/PROJ-1-old"},
+               {"number": 7, "state": "OPEN", "headRefName": "feat/PROJ-1-new"}]
+        out, _ = r.run("plan", prs=prs)
+        self.assertIn("DONE | pr #7 open", sched_line(out, "PROJ-1"))
+
+    def test_waves_warns_on_the_unconfirmed_pr_and_recommends_fixing_first(self):
+        r = self.ready({"PROJ-1": [], "PROJ-2": []})
+        out, _ = r.run("waves", prs=self.KICKOFF)
+        self.assertIn("PREFLIGHT: merged_pr | WARN | PROJ-1: pr #2 merged", out)
+        self.assertIn("merged_pr WARN", next(ln for ln in out.splitlines() if ln.startswith("HANDOVER:")))
+        self.assertIn("recommend fix-first", out)
+
+    def test_the_build_after_gate_2_is_not_reported_as_interrupted(self):
+        r = SchedRepo(self, {"PROJ-1": []})
+        r.plan_doc("PROJ-1", ["a.py"], branch="feat/PROJ-1-x")
+        out, _ = r.run("plan")
+        line = sched_line(out, "PROJ-1")
+        self.assertIn("RESUME | build", line)
+        self.assertIn("after Gate 2 (no runner, no PR yet)", line)
+        self.assertNotIn("interrupted", line)
+
+    def test_a_build_lost_after_its_review_is_still_reported_interrupted(self):
+        r = SchedRepo(self, {"PROJ-1": []})
+        r.plan_doc("PROJ-1", ["a.py"], branch="feat/PROJ-1-x", extra="Reviewed at abc1234 — reviewed files: `a.py`")
+        out, _ = r.run("plan")
+        self.assertIn("interrupted (no runner, no PR)", sched_line(out, "PROJ-1"))
+
+    def test_no_code_graph_line_without_the_recommended_mode(self):
+        r = self.ready({"PROJ-1": []})
+        out, _ = r.run("waves")
+        self.assertNotIn("PREFLIGHT: code_graph", out)
+
+    def test_the_code_graph_line_reads_the_index_against_the_base(self):
+        r = self.ready({"PROJ-1": []}, code_graph={"provider": "code-atlas", "mode": "recommended"})
+        old = git(r.dir, "rev-parse", "HEAD").stdout.strip()
+        out, _ = r.run("waves")
+        self.assertIn("PREFLIGHT: code_graph | WARN | index state not given", out)
+        self.assertIn("code_graph WARN", out, "an unknown index recommends fixing first")
+        out, _ = r.run("waves", "--index", "absent")
+        self.assertIn("PREFLIGHT: code_graph | WARN | no index", out)
+        out, _ = r.run("waves", "--index", old)
+        self.assertIn(f"PREFLIGHT: code_graph | ok | current @ {old}", out)
+        Path(r.dir, "x.txt").write_text("x\n", encoding="utf-8")
+        git(r.dir, "add", "-A")
+        git(r.dir, "commit", "-q", "-m", "move main")
+        out, _ = r.run("waves", "--index", old)
+        self.assertIn("PREFLIGHT: code_graph | WARN | stale: 1 commit(s) behind main", out)
+        out, _ = r.run("waves", "--index", "0123456789abcdef")
+        self.assertIn("not found on main", out)
+
+    def test_index_takes_a_commit_or_absent_only(self):
+        r = self.ready({"PROJ-1": []}, code_graph={"provider": "code-atlas", "mode": "recommended"})
+        out, code = r.run("waves", "--index", "--output=x")
+        self.assertNotEqual(code, 0, "a value that is not a commit or `absent` never reaches git")
+        self.assertNotIn("PREFLIGHT:", out)
 
 
 if __name__ == "__main__":

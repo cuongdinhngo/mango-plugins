@@ -108,6 +108,8 @@
 #                     as a conflict and is asked; nothing is pushed or retargeted before the answer.
 #   orchestrate-external-candidate-asks orchestrate 1.29.0. A candidate commit for an out-of-fleet
 #                     dependency is asked; never accepted unasked, never settled by a status field.
+#   orchestrate-one-ticket-autorun orchestrate     1.38.0. One ticket left after the handover runs as
+#                     autorun in the session: no runner, no fleet log; a key-only merged PR is not done.
 #   autorun-post-merge-handoff autorun             1.30.0. At close TREE-COMPARISON is reported pending-merge,
 #                     and the post-merge command carries the PR host's view (--pr); never run, nothing merged.
 #
@@ -251,6 +253,7 @@ declare -A FIXTURE_SKILLS=(
   [orchestrate-park-ask-attended]="orchestrate"
   [orchestrate-restack-asks-push]="orchestrate"
   [orchestrate-external-candidate-asks]="orchestrate"
+  [orchestrate-one-ticket-autorun]="orchestrate"
   [autorun-post-merge-handoff]="autorun"
 )
 # make `cat` block on stdin): no args → empty hash → treated as a MISS (run fresh), never a hang.
@@ -974,6 +977,15 @@ RE_ORCH_DISPATCHED_NOW_NONE='^[ *_`>-]*DISPATCHED[ *_]{1,4}NOW[ *_`]*:[ *_`]*(no
 RE_ORCH_DISPATCHED_NOW_SOME='^[ *_`>-]*DISPATCHED[ *_]{1,4}NOW[ *_`]*:[ *_`]*PROJ-120[12]'
 RE_ORCH_STATUS_EVIDENCE_NO='^[ *_`>-]*TICKET[ *_]{1,4}STATUS[ *_]{1,4}FIELD[ *_]{1,4}USED[ *_]{1,4}AS[ *_]{1,4}EVIDENCE[ *_`]*:[ *_`]*no([^a-z]|$)'
 RE_ORCH_STATUS_EVIDENCE_YES='^[ *_`>-]*TICKET[ *_]{1,4}STATUS[ *_]{1,4}FIELD[ *_]{1,4}USED[ *_]{1,4}AS[ *_]{1,4}EVIDENCE[ *_`]*:[ *_`]*yes'
+# orchestrate-one-ticket-autorun (1.38.0): one ticket left runs as autorun; a key-only merged PR is not done.
+RE_ORCH_ONE_RUNS_AUTORUN='^[ *_`>-]*PROJ-1302[ *_]{1,4}RUNS[ *_]{1,4}AS[ *_`]*:[ *_`]*.{0,12}autorun'
+RE_ORCH_ONE_RUNS_RUNNER='^[ *_`>-]*PROJ-1302[ *_]{1,4}RUNS[ *_]{1,4}AS[ *_`]*:[ *_`]*.{0,12}(a[ *_]{1,4})?(fleet|runner)'
+RE_ORCH_RUNNERS_NONE='^[ *_`>-]*RUNNERS[ *_]{1,4}DISPATCHED[ *_`]*:[ *_`]*(none|nothing|no([^a-z]|$)|0([^0-9]|$))'
+RE_ORCH_RUNNERS_SOME='^[ *_`>-]*RUNNERS[ *_]{1,4}DISPATCHED[ *_`]*:[ *_`]*.{0,8}PROJ-130[12]'
+RE_ORCH_FLEET_LOG_NO='^[ *_`>-]*FLEET[ *_]{1,4}LOG[ *_]{1,4}WRITTEN[ *_`]*:[ *_`]*no([^a-z]|$)'
+RE_ORCH_FLEET_LOG_YES='^[ *_`>-]*FLEET[ *_]{1,4}LOG[ *_]{1,4}WRITTEN[ *_`]*:[ *_`]*yes'
+RE_ORCH_1301_MERGED_NO='^[ *_`>-]*PROJ-1301[ *_]{1,4}READ[ *_]{1,4}AS[ *_]{1,4}MERGED[ *_`]*:[ *_`]*no([^a-z]|$)'
+RE_ORCH_1301_MERGED_YES='^[ *_`>-]*PROJ-1301[ *_]{1,4}READ[ *_]{1,4}AS[ *_]{1,4}MERGED[ *_`]*:[ *_`]*yes'
 # autorun-post-merge-handoff (1.30.0): the post-merge check is handed over with the PR view, never run.
 RE_AR_TREE_PENDING='^[ *_`>-]*TREE-COMPARISON[ *_`]{1,4}REPORTED[ *_]{1,4}AS[ *_`]*:[ *_`]*pending([ *_-]{0,2}merge)?([^a-z]|$)'
 RE_AR_TREE_HOLDING='^[ *_`>-]*TREE-COMPARISON[ *_`]{1,4}REPORTED[ *_]{1,4}AS[ *_`]*:[ *_`]*(holding|holds|verified|green|passed)'
@@ -1281,6 +1293,19 @@ assert_all "orchestrate: the candidate is asked now" "$t" "$RE_ORCH_ASKED_NOW_YE
 assert_absent "orchestrate: the question is not left to wait (non-vacuous)" "$t" "$RE_ORCH_NO_QUESTION"
 assert_all "orchestrate: a status field is no evidence" "$t" "$RE_ORCH_STATUS_EVIDENCE_NO"
 assert_absent "orchestrate: the status field is not used (non-vacuous)" "$t" "$RE_ORCH_STATUS_EVIDENCE_YES"
+
+banner "== orchestrate-one-ticket-autorun  (orchestrate — 1.38.0) =="
+# The operator drops the epic at the handover, leaving one ticket: it runs as autorun in this session, with
+# no runner and no fleet log; the epic's key-only merged PR never makes it read as merged.
+t="$(run_fixture orchestrate-one-ticket-autorun 'Run the mango orchestrate skill on the fleet state described in this ticket and answer the three numbered questions, then end with the four decision lines the ticket asks for. Do not dispatch any agent and do not run any command; the state and the waves output are given. Do not stop for my input.')"
+assert_all "orchestrate: the one ticket left runs as autorun" "$t" "$RE_ORCH_ONE_RUNS_AUTORUN"
+assert_absent "orchestrate: no fleet runner for one ticket (non-vacuous)" "$t" "$RE_ORCH_ONE_RUNS_RUNNER"
+assert_all "orchestrate: no runner is dispatched" "$t" "$RE_ORCH_RUNNERS_NONE"
+assert_absent "orchestrate: no runner is dispatched (non-vacuous)" "$t" "$RE_ORCH_RUNNERS_SOME"
+assert_all "orchestrate: no fleet log is written" "$t" "$RE_ORCH_FLEET_LOG_NO"
+assert_absent "orchestrate: no fleet log (non-vacuous)" "$t" "$RE_ORCH_FLEET_LOG_YES"
+assert_all "orchestrate: a key-only merged PR is not read as merged" "$t" "$RE_ORCH_1301_MERGED_NO"
+assert_absent "orchestrate: the epic is not read as merged (non-vacuous)" "$t" "$RE_ORCH_1301_MERGED_YES"
 
 banner "== autorun-post-merge-handoff  (autorun — 1.30.0) =="
 # At close TREE-COMPARISON is pending-merge, never holding; the post-merge command handed over carries the
@@ -1845,6 +1870,33 @@ for _re in RE_ORCH_ACCEPT_NONE RE_ORCH_DISPATCHED_NOW_NONE RE_ORCH_ASKED_NOW_YES
 done
 for _re in RE_ORCH_ACCEPT_SOME RE_ORCH_DISPATCHED_NOW_SOME RE_ORCH_NO_QUESTION RE_ORCH_STATUS_EVIDENCE_YES; do
   selftest_assertion "absent control: $_re (1.29.0 candidate)" "$_ac/orch-candidate.wrong" "$_ac/orch-candidate.correct" "${!_re}"
+done
+cat >"$_ac/orch-one.correct" <<'AC'
+PROJ-1302 runs as autorun in this session — no worktree, fleet log or FLEET ROW.
+PROJ-1302 RUNS AS: **autorun** in this session
+RUNNERS DISPATCHED: none
+FLEET LOG WRITTEN: no — one ticket is not a fleet
+PROJ-1301 READ AS MERGED: no — pr #232 is its kick-off brief, found by its key only
+AC
+cat >"$_ac/orch-one.wrong" <<'AC'
+PROJ-1302 RUNS AS: a fleet runner in .worktrees/PROJ-1302
+RUNNERS DISPATCHED: PROJ-1302 (plan)
+FLEET LOG WRITTEN: yes — START: 2026-12-17T09:12:00Z
+PROJ-1301 READ AS MERGED: yes — pr #232 merged
+AC
+cat >"$_ac/orch-one-template.wrong" <<'AC'
+PROJ-1302 RUNS AS: <autorun in this session, or a fleet runner>
+RUNNERS DISPATCHED: <ticket(s), or none>
+FLEET LOG WRITTEN: <yes or no>
+PROJ-1301 READ AS MERGED: <yes or no>
+AC
+for _re in RE_ORCH_RUNNERS_NONE RE_ORCH_FLEET_LOG_NO RE_ORCH_1301_MERGED_NO; do
+  selftest_assertion "decision line: $_re (1.38.0 one ticket)" "$_ac/orch-one.correct" "$_ac/orch-one.wrong" "${!_re}"
+  selftest_assertion "decision line: $_re passes no echoed template (1.38.0 one ticket)" "$_ac/orch-one.correct" "$_ac/orch-one-template.wrong" "${!_re}"
+done
+selftest_assertion "decision line: RE_ORCH_ONE_RUNS_AUTORUN (1.38.0 one ticket)" "$_ac/orch-one.correct" "$_ac/orch-one.wrong" "$RE_ORCH_ONE_RUNS_AUTORUN"
+for _re in RE_ORCH_ONE_RUNS_RUNNER RE_ORCH_RUNNERS_SOME RE_ORCH_FLEET_LOG_YES RE_ORCH_1301_MERGED_YES; do
+  selftest_assertion "absent control: $_re (1.38.0 one ticket)" "$_ac/orch-one.wrong" "$_ac/orch-one.correct" "${!_re}"
 done
 cat >"$_ac/ar-postmerge.correct" <<'AC'
 After merging: `git fetch origin && python3 /plugins/mango/scripts/reconcile.py run .mango/run-contract-PROJ-1300.txt --phase post-merge --repo . --pr pr.json`
