@@ -5,6 +5,46 @@ All notable changes to the mango plugin are documented here. This project adhere
 (`plugins/mango/CHANGELOG.md`, alongside `plugin.json` / `README.md`) and is the **neutral source** an
 independent field retro reads for "what changed this version" — read it, not a prior retro.
 
+## [1.38.0] — 2026-12-18
+
+**A fleet of one ticket is no longer a fleet, and a merged PR that only shares a ticket's key no longer
+counts as that ticket delivered.** The sixth and seventh anchor fleets each ran a single ticket. The
+sixth was routed to `autorun`, as the skill said, and its retro called that a defect; the seventh started
+a one-runner fleet after the human dropped the other ticket at the handover, and nothing noticed. In the
+seventh, an epic's kick-off docs PR, merged and named after the epic's key, was read as the epic merged,
+and its dependant was admitted. The runner index the code graph served was also stale by the handover,
+and no line said so. This version closes those items in one release; lower-value items from the same
+two retros were dropped rather than shipped as their own versions.
+
+- **Changed (`orchestrate`):** one ticket — handed over alone, or the only one left after the human drops
+  the others — runs as `autorun` in the session, said in one line: no runner, worktree or fleet log. An
+  answer to the handover question that changes the ticket set re-runs `waves` and asks again. The
+  recommended option is labelled `(Recommended)`. `waves` now takes the tick's `--prs` snapshot.
+- **Added (`mango_sched.py`):** a PR is matched to a ticket by its worktree branch first, then by key,
+  preferring an open PR to a merged one and a merged one to a closed one. A merged PR found by key only,
+  for a ticket whose doc records no Gate 2, is `UNCONFIRMED`: the plan prints `CHECK | pr #<n> merged …
+  found by its key only`, its dependants wait, and `waves` prints `PREFLIGHT: merged_pr | WARN`, so the
+  `HANDOVER:` line recommends fixing first. The skill asks the human whether that PR delivers the ticket.
+- **Added (`mango_sched.py waves --index <commit>|absent`):** with `code_graph.mode` `recommended`,
+  `PREFLIGHT: code_graph` reports the index `current`, `stale: <n> commit(s) behind`, `not found`, absent,
+  or not given. The skill passes the commit `get_index_status` reports. It is a warning, never a stop.
+- **Changed (`mango_sched.py`):** a ticket resumed after Gate 2 with no runner and no PR is labelled
+  `after Gate 2`, not `interrupted`. Merge-strategy warnings set aside because no lane stacks are named on
+  the `HANDOVER: recommend start` line instead of "no preflight warning".
+- **Changed (`orchestrate`):** the `inbox` steps moved, unchanged, to `skills/orchestrate/inbox.md`, a
+  mandatory read like `resume.md` and `fleet-end.md`, to keep the page under its word limit.
+- **Validator:** `validate_fleet_1_38` pins the rules above. Envelope tests added (9; 373 in all); one
+  `HANDOVER` expectation widened over wording only (the set-aside warnings are now named).
+- **Smoke guard:** new fixture `orchestrate-one-ticket-autorun` (twenty-four in all): the epic is dropped
+  at the handover, the one ticket left runs as `autorun` with no runner and no fleet log, and the epic is
+  not read as merged. The eight fixtures mapped to `orchestrate` passed fresh on this version: 8/8
+  green, 0 cache hits, 0 failed assertions, the envelope suite included (`Ran 373 tests`); the new
+  fixture passed 3× fresh. That is a smoke guard, not a regression suite.
+- **Dropped:** `touches_short` counting a ticket with no `touches:` (it would change an existing
+  outcome), and the smaller retro items (inbox-answer counts, local branch cleanup, an untracked ticket
+  file warning, ledger-label widening). Reading a killed reconcile process as
+  `could-not-run` was refused: it would loosen a check.
+
 ## [1.37.0] — 2026-12-14
 
 **`FLEET ROW` and the COST rows now measure what the fifth anchor fleet's retro had to measure by

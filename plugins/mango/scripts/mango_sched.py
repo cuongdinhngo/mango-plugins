@@ -16,12 +16,19 @@ happen next. The skill performs every action. The same repo state gives byte-ide
                                                    order also changes, and `WAITING ON YOU:` for each ticket
                                                    held behind an open PR
   waves    --tickets K… [--prs FILE] [--k-build N] [--default B] [--merge-settings FILE]
+           [--index COMMIT|absent]
                                                    a preview: `PREFLIGHT:` lines, waves if every admitted
                                                    ticket finished in turn, `LANE:` lines, and the one
                                                    `HANDOVER: recommend …` line the handover question follows.
                                                    FILE is the repo's merge settings as JSON
                                                    (`allow_squash_merge`, `allow_rebase_merge`,
-                                                   `allow_merge_commit`), fetched by the caller
+                                                   `allow_merge_commit`), fetched by the caller.
+                                                   With `code_graph.mode` `recommended`, `--index` is the
+                                                   commit `get_index_status` reports (or `absent`);
+                                                   `PREFLIGHT: code_graph` says how far it is behind the base.
+                                                   A ticket whose only PR is a merged one found by its key
+                                                   in a branch name, with no Gate 2 in its doc, prints
+                                                   `PREFLIGHT: merged_pr | WARN` here and `CHECK` in `plan`
   recheck  --tickets K… [--prs FILE] [--default B] for each open PR, the files `main` changed that it also touches
   stakes   --tickets K… [--prs FILE] [--default B] for each open PR, `high_stakes.py` over its diff with the
                                                    globs of the checkout, the default branch and every
@@ -408,8 +415,14 @@ def observe(repo, keys, prs, running, overrides):
         doc = read_text(sep_doc)
         doc = working_doc(doc if doc is not None else (ttext if MANGO_SEPARATOR in ttext else ""))
         branch = trees.get(path_key(root), "") if has_wt else ""
-        pr = next((p for p in pr_list if branch and p.get("headRefName") == branch), None) or \
-            next((p for p in pr_list if re.search(rf"(^|[/_-]){re.escape(key)}([_-]|$)", p.get("headRefName", ""))), None)
+        pr = next((p for p in pr_list if branch and p.get("headRefName") == branch), None)
+        by_key = pr is None
+        if by_key:
+            # A branch that merely names the key: an open PR first, then a merged one, then a closed one —
+            # an old closed PR never hides the live one.
+            rank = {"OPEN": 0, "MERGED": 1}
+            named = [p for p in pr_list if re.search(rf"(^|[/_-]){re.escape(key)}([_-]|$)", p.get("headRefName", ""))]
+            pr = min(named, key=lambda p: rank.get(str(p.get("state", "")).upper(), 2), default=None)
         paths, why = change_list(doc) if doc else (None, "no working doc")
         contract = read_text(os.path.join(root, ".mango", f"run-contract-{key}.txt")) if has_wt else None
         cbase = re.search(r"^\s*base:\s*([A-Za-z0-9._/-]+)@([0-9a-f]{7,40})\s*$", contract or "", re.M)
@@ -427,7 +440,7 @@ def observe(repo, keys, prs, running, overrides):
             "reviewer": reviewer_of(doc),
             "paths": paths, "paths_why": why,
             "pr": {"number": pr.get("number"), "state": str(pr.get("state", "")).upper(),
-                   "base": pr.get("baseRefName"), "head": pr.get("headRefName")} if pr else None,
+                   "base": pr.get("baseRefName"), "head": pr.get("headRefName"), "by_key": by_key} if pr else None,
             "running": running.get(key), "contract_base": cbase.group(1) if cbase else None,
             "contract_sha": cbase.group(2) if cbase else None,
         }
@@ -539,7 +552,11 @@ def derive(S):
     for k in S["order"]:
         t = T[k]
         pr = t["pr"]
-        if pr and pr["state"] == "MERGED":
+        if pr and pr["state"] == "MERGED" and pr.get("by_key") and not t["gate2"]:
+            # Found only because its branch names the key, and the ticket's doc records no Gate 2: the PR
+            # (an epic's kick-off brief, say) is not shown to deliver the ticket. Never read as merged.
+            st[k] = "UNCONFIRMED"
+        elif pr and pr["state"] == "MERGED":
             st[k] = "MERGED"
         elif pr and pr["state"] == "CLOSED":
             st[k] = "ABANDONED"
@@ -560,6 +577,12 @@ def derive(S):
         else:
             st[k] = "PENDING"
     return st
+
+
+def unconfirmed_why(key, ticket):
+    pr = ticket["pr"]
+    return (f"pr #{pr['number']} merged on {pr['head']}, found by its key only, and {key}'s doc records no "
+            f"Gate 2 — confirm it delivers {key}, or drop {key} from the fleet")
 
 
 def unmerged_writer(state, ticket):
@@ -650,6 +673,8 @@ def plan(S):
         s = st[k]
         if s == "MERGED":
             acts[k] = ("DONE", f"pr #{T[k]['pr']['number']} merged" + (" | cleanup worktree" if T[k]["worktree"] else ""))
+        elif s == "UNCONFIRMED":
+            acts[k] = ("CHECK", unconfirmed_why(k, T[k]))
         elif s == "ABANDONED":
             acts[k] = ("DONE", "pr closed unmerged" + (" | cleanup worktree" if T[k]["worktree"] else ""))
         elif s in ("PARKED", "PARKED_WITH_PR"):
@@ -758,7 +783,9 @@ def plan(S):
             acts[k] = ("WAIT", f"{choice[2]} with {new} | no run contract to rebase from")
             continue
         base = cb if (new is None and cb and owner_of(cb) is None) else base_name(new)
-        how = f"stack on {new} | {choice[2]}" if choice[0] == "stack" else "interrupted (no runner, no PR)"
+        # A cleared Gate 2 with no review record is the planned hand-back, not a lost run.
+        how = (f"stack on {new} | {choice[2]}" if choice[0] == "stack" else
+               "interrupted (no runner, no PR)" if T[k]["reviewed"] else "after Gate 2 (no runner, no PR yet)")
         acts[k] = ("RESUME", f"build | base {base}{rebase_note(k, new)} | {how}")
         if choice[0] == "stack":
             stacked_on[k] = new
@@ -853,7 +880,7 @@ def fleet_line(S, st):
     o = S["orch"]
     return (f"FLEET: {len(S['tickets'])} tickets | merged {c('MERGED')} | pr-open {c('PR_OPEN')} | "
             f"building {c('BUILDING')} | planning {c('PLANNING')} | parked {c('PARKED', 'PARKED_WITH_PR')} | "
-            f"waiting {c('PENDING', 'PLANNED', 'INTERRUPTED_PLAN', 'INTERRUPTED_BUILD')} | "
+            f"waiting {c('PENDING', 'PLANNED', 'INTERRUPTED_PLAN', 'INTERRUPTED_BUILD', 'UNCONFIRMED')} | "
             f"K {c('BUILDING')}/{o['k_build']}")
 
 
@@ -960,7 +987,7 @@ def waiting_lines(S):
             for w, ks in sorted(by.items())]
 
 
-def cmd_waves(S, repo, default="main", settings=None):
+def cmd_waves(S, repo, default="main", settings=None, index=None):
     """Preview only: each admitted ticket is assumed to finish within its wave. Files come from the
     Gate-2 change list when present, else the `touches` frontmatter, else they are unknown — and an
     unknown set is shown, never counted as disjoint in a real admission."""
@@ -992,7 +1019,7 @@ def cmd_waves(S, repo, default="main", settings=None):
         waves.append(wave)
     unknown = [k for k in S["order"] if files[k] is None]
     lanes, longest = lane_lines(S, deps, files, waves)
-    pre = preflight_lines(S, repo, default, settings)
+    pre = preflight_lines(S, repo, default, settings, index)
     for line in pre + external_lines(S):
         print(line)
     for i, w in enumerate(waves, 1):
@@ -1012,16 +1039,23 @@ def handover_line(pre, lanes, stacks):
     """`HANDOVER: recommend …` — the option the handover question puts first, decided here rather than by
     the reader: a `STOP`, a `WARN`, or a `LANES ESTIMATE` recommends fixing first. A merge-method warning
     counts only when a lane will stack — a squash merge breaks nothing an unstacked PR rests on."""
-    reasons = []
+    reasons, moot = [], []
     for line in pre:
         name, verdict = [x.strip() for x in line[len("PREFLIGHT:"):].split("|")[:2]]
-        if verdict == "ok" or (name in MERGE_PREFLIGHTS and not stacks):
+        if verdict == "ok":
+            continue
+        if name in MERGE_PREFLIGHTS and not stacks:
+            moot.append(f"{name} {verdict}")
             continue
         reasons.append(f"{name} {verdict}")
     if any(line.startswith("LANES ESTIMATE:") for line in lanes):
         reasons.append("LANES ESTIMATE")
     if reasons:
         return f"HANDOVER: recommend fix-first | {', '.join(reasons)}"
+    if moot:
+        # Printed beside the WARN lines it sets aside, so it never reads as "no warning".
+        return (f"HANDOVER: recommend start | {', '.join(moot)} "
+                f"{'does' if len(moot) == 1 else 'do'} not apply: no lane stacks")
     return "HANDOVER: recommend start | no preflight warning" + (" on a stacking fleet" if stacks else "")
 
 
@@ -1103,7 +1137,7 @@ def merge_settings_line(settings):
             "or merge each stacked PR with a merge commit"), False
 
 
-def preflight_lines(S, repo, default="main", settings=None):
+def preflight_lines(S, repo, default="main", settings=None, index=None):
     """What would stop or slow an unattended fleet, read before the human leaves. Reads only."""
     orch, out = S["orch"], []
     repo = os.path.abspath(repo)
@@ -1135,7 +1169,42 @@ def preflight_lines(S, repo, default="main", settings=None):
                    "every PR above it conflict; merge the fleet's stacked PRs with a merge commit")
     if settings_line:
         out.append(settings_line)
+    graph = code_graph_line(repo, f"origin/{default}" if code == 0 else default, index)
+    if graph:
+        out.append(graph)
+    for k in S["order"]:
+        t = S["tickets"][k]
+        if t["pr"] and t["pr"]["state"] == "MERGED" and t["pr"].get("by_key") and not t["gate2"]:
+            out.append(f"PREFLIGHT: merged_pr | WARN | {k}: {unconfirmed_why(k, t)}")
     return out
+
+
+def code_graph_line(repo, ref, index):
+    """`PREFLIGHT: code_graph` when the project's `code_graph.mode` is `recommended`: the index the runners
+    will query, against the fleet's base. `--index` carries what `get_index_status` answered (the commit
+    the index was built at, or `absent`); the script never queries the graph itself."""
+    try:
+        with open(os.path.join(repo, ".harness.json"), encoding="utf-8-sig") as fh:
+            graph = json.load(fh).get("code_graph")
+    except (OSError, ValueError, AttributeError):
+        graph = None
+    if not isinstance(graph, dict) or graph.get("mode") != "recommended":
+        return None
+    if not index:
+        return ("PREFLIGHT: code_graph | WARN | index state not given — call get_index_status and pass "
+                "--index <commit>|absent")
+    if index == "absent":
+        return ("PREFLIGHT: code_graph | WARN | no index — runners will answer `not available`; refresh the "
+                "index before the handover")
+    found, _ = git(repo, "merge-base", "--is-ancestor", index, ref)
+    code, out = git(repo, "log", "--format=%H", f"{index}..{ref}")
+    if found != 0 or code != 0:
+        return f"PREFLIGHT: code_graph | WARN | index commit {index} not found on {ref} — refresh the index"
+    behind = len(out.split())
+    if behind == 0:
+        return f"PREFLIGHT: code_graph | ok | current @ {index}"
+    return (f"PREFLIGHT: code_graph | WARN | stale: {behind} commit(s) behind {ref} — refresh the index before "
+            f"the handover")
 
 
 def cmd_recheck(S, repo, default):
@@ -1423,7 +1492,7 @@ def parse(argv):
     opts = {"repo": ".", "tickets": [], "prs": None, "running": {}, "k_build": None, "k_plan": None,
             "json": False, "default": "main", "key": None, "collector": None, "started": None, "now": None,
             "runners": None, "failed": 0, "failed_given": False, "fleet_log": None, "transcripts": None, "doc": None,
-            "merge_settings": None, "accept_external": {}}
+            "merge_settings": None, "accept_external": {}, "index": None}
     if cmd == "explain" and rest and not rest[0].startswith("--"):
         opts["key"] = rest.pop(0)
     i = 0
@@ -1458,6 +1527,12 @@ def parse(argv):
         elif a in ("--repo", "--prs", "--default", "--started", "--now", "--doc", "--merge-settings", "--fleet-log",
                    "--transcripts"):
             opts[a[2:].replace("-", "_")] = rest[i + 1]
+            i += 1
+        elif a == "--index":
+            v = rest[i + 1] if i + 1 < len(rest) else ""
+            if v != "absent" and not re.fullmatch(r"[0-9a-f]{7,40}", v):
+                raise SystemExit(f"--index takes the index commit (7-40 hex) or absent, got {v}")
+            opts["index"] = v
             i += 1
         elif a in ("--k-build", "--k-plan", "--collector", "--runners", "--failed"):
             opts[a[2:].replace("-", "_")] = int(rest[i + 1])
@@ -1526,7 +1601,7 @@ def main(argv):
                         settings = json.load(fh)
                 except (OSError, ValueError):
                     settings = {}
-            return cmd_waves(S, o["repo"], o["default"], settings)
+            return cmd_waves(S, o["repo"], o["default"], settings, o["index"])
         if cmd == "row":
             return cmd_row(S, os.path.abspath(o["repo"]), o)
         if cmd == "recheck":

@@ -34,8 +34,9 @@ are the verdict** — quote its lines, never restate them, never act on a ticket
   dependency or a cycle: print its line and stop. A refusal naming **candidate commit(s)** → ask the human
   which commit, if any, lands that dependency, never assumed; only on their answer pass
   `--accept-external <DEP>=<sha>` to every later script call.
-- One ticket → use `autorun`. Tickets joined by a dependency or a shared file form one lane and build as
-  one stack, each on the one before, with no merge in between; only separate lanes build side by side.
+- **One ticket — handed over alone, or left after a drop → no fleet:** say in one line that it runs as
+  `autorun` here, with no runner, worktree or fleet log, and run `autorun` with the same seat flags.
+  Tickets joined by a dependency or a shared file form one lane and build as one stack, each on the one before, with no merge in between; only separate lanes build side by side.
   When `waves` prints `LANES: 1 lane(s)`, say so in the handover question: the fleet gains no speed.
 - **Any OS.** Run shell steps in the host's Bash (Git Bash on Windows) with `/` in paths; call scripts
   with `python3`, or `py -3` / `python` where `python3` is missing or is the Windows Store stub.
@@ -54,9 +55,10 @@ admission.
 
 ## Handover authorisation (before the first dispatch)
 
-Run `mango_sched.py waves --default <default> --merge-settings <file>` first — on GitHub the file is
-`gh api repos/{owner}/{repo} --jq '{allow_squash_merge,allow_rebase_merge,allow_merge_commit}'`; on
-another host omit the flag. A `PREFLIGHT: … | STOP` line stops the fleet here.
+Run `mango_sched.py waves --default <default> --merge-settings <file> --prs <snapshot>` first — on
+GitHub the file is `gh api repos/{owner}/{repo} --jq '{allow_squash_merge,allow_rebase_merge,allow_merge_commit}'`,
+the snapshot the tick's PR list; another host omits both. `code_graph.mode` `recommended` → also pass
+`--index <get_index_status's commit>`, or `--index absent`. A `PREFLIGHT: … | STOP` line stops the fleet here.
 
 Take **one explicit authorisation naming exactly**: push each fleet ticket's own branch; open each
 ticket's PR against the base the script names; comment on each ticket's own PR; push one
@@ -75,7 +77,8 @@ recommended option first:
 - do not start.
 
 **Recommend only what the `HANDOVER:` line names:** `fix-first` → fixing first; `start` → a grant,
-attended unless the human said they are leaving. On the grant, write
+attended unless the human said they are leaving. Label it `(Recommended)`. A changed ticket set →
+re-run `waves` and ask again; one ticket left → the one-ticket rule. On the grant, write
 `START: <date -u +%Y-%m-%dT%H:%M:%SZ>` as the first line of the fleet log `<wt>/fleet-<that time>.log`,
 and record the mode: a grant that does not say attended is unattended.
 
@@ -102,6 +105,7 @@ Use `config.pr_host`'s equivalent of the PR list when it is not `gh`; no PR host
 | `ADMIT \| build \| base <B>` · `STACK \| build on <X> \| base <B>` | If the worktree's HEAD is not `<B>`: `git -C <worktree> checkout --detach <B>`; a refusal → write `PARK: conflict` in that ticket's doc. Dispatch a runner, STAGE build. First `STACK` after a `merge_strategy \| WARN` grant → tell the chat now: merge `<X>`'s PR with a merge commit |
 | `RESUME \| plan\|build \| base <B>` | Dispatch a runner for that stage in the existing worktree |
 | any build line with `rebase from <B0>@<sha>` | First move the branch: `git -C <worktree> rebase --onto <B> <sha>` (`default` = `origin/<default>`). Only when `git ls-remote --heads <the contract's remote> <branch>` prints nothing; a pushed branch, or a conflict (`git rebase --abort`) → `PARK: conflict`. Then dispatch with BASE `<B>` |
+| `CHECK \| pr #<n> merged … found by its key only` | Dispatch nothing; ask the human in the reply whether that PR delivers the ticket, never reading it as merged. Their answer drops it from `--tickets` or keeps it held |
 | `WAIT` · `RUNNING` · `PARKED` · `DONE` | Nothing now; `DONE … cleanup worktree` is handled by `resume` |
 
 A failed `worktree_setup` → keep the worktree, dispatch nothing, write
@@ -144,24 +148,7 @@ When no runner is in flight and the plan has no `ADMIT`, `STACK` or `RESUME`: **
 
 ## `inbox`
 
-For each ticket the plan shows `PARKED`, read its doc's `PARK:` line and the open items it counts (the
-Clarifications rows for human decision, the stop `autorun` reported, or its `SCHED:` line's failed setup). Ask with the host's typed
-question UI if it has one (on Claude Code, `AskUserQuestion`) and no runner is in flight, else as
-numbered questions in chat — at most four questions per call, grouped by ticket, the open question
-verbatim. Each option carries a one-line reason and a score `x/10`, the recommended option first. When more than one question is open,
-add one option, "accept every recommended answer": choosing it is the human's reply to each of those
-questions, recorded `by human (inbox answer — accepted the recommendation)`.
-
-- Record each answer **in that ticket's own working doc** — the copy inside its worktree
-  (`<wt>/<KEY>/…`), never the main checkout's: the Clarifications row resolved
-  `by human (inbox answer)`, a Decision-log row, and **Blocked on:** cleared. One ticket's answer never closes another's.
-- `permission` → the human grants it (an allow rule) or the ticket stays parked. `conflict`,
-  `env-fault`, `gate-red`, `privacy` → cleared only on the human's word that it is fixed. A failed setup →
-  on that word, rerun it there: exit 0 → delete `setup-failed.txt`, else rewrite it. A `conflict`
-  whose open item is a prepared merge → on the human's yes, push it as `resume.md` step 2 says, then clear.
-- **Silence never approves**: an unanswered item stays parked. **Nor does a grant given before the park**
-  — the handover or any earlier "decide as needed": only the human's reply to the question asked here
-  resolves it, recorded `by human (inbox answer)`. Then tick.
+**READ `<mango>/skills/orchestrate/inbox.md` NOW** and follow it. A mandatory read; never run the inbox from memory.
 
 ## `resume`
 

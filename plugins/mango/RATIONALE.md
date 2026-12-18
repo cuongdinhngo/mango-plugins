@@ -635,6 +635,18 @@ the `Reviewed at` line. Each was recovered by hand from scratch copies. A retro 
 by hand is a retro whose number nobody else can reproduce, so the measurements moved into the scripts;
 a transcript count that does not match the runners counted stays `unknown` rather than a partial sum.
 
+## orchestrate — why one ticket is not a fleet, and a key is not a delivery (v1.38.0)
+
+- The sixth fleet was handed one ticket and, as the skill said, ran it as `autorun`; its retro graded
+  that as a defect. The seventh was handed two, the human dropped one at the handover, and a one-runner
+  fleet started: a worktree, a fleet log and a runner for work `autorun` does in the session. The rule
+  said "one ticket" and the set shrank after it was read.
+- In the seventh, the dropped ticket was an epic. Its kick-off docs PR was merged and its branch carried
+  the epic's key, so the scheduler read the epic as merged and admitted its dependant. Nothing in the
+  epic's doc recorded a Gate 2; the key match was the only evidence.
+- The runners' code graph answered from an index several commits behind the handover. The doctor check
+  that called it current ran after both fleets, so the retro graded it from the wrong moment.
+
 ## orchestrate — why the high-stakes check reads the whole fleet (v1.35.0)
 
 - In the fifth fleet, one ticket added a file to `high_stakes_paths`, and another ticket of the same
