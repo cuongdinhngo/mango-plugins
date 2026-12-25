@@ -7,13 +7,12 @@ installs into any project unchanged.
 
 **Harness, not rules.** No stack assumptions are baked in (no framework, language, database, or
 region). Your rule book, repos, test command, tracker, and ticket schema all live in `.harness.json`.
-Trust comes from emitted, counted, gate-blocking artifacts — not prose. mango generates the
-descriptive and facilitates the normative, but **never authors the normative** — the rules stay your
-team's decision. No secrets ship: tokens live only in a gitignored `.env`.
+Trust comes from counted artifacts that a gate can check. mango describes what exists and helps your
+team choose its rules; **the rules stay your team's decision**. No secrets ship: tokens live only in a gitignored `.env`.
 
 **Your rules, set up once.** The plugin ships the machinery; your project supplies the rules. Before
-the first ticket, set the project up: [Set up a project](../../docs/howto/set-up-a-project.md). Until
-`.harness.json` exists, every skill stops and tells you to create one.
+the first ticket, run `/mango:init` to create `.harness.json`, or follow
+[Set up a project](../../docs/howto/set-up-a-project.md).
 
 ## Quickstart
 
@@ -27,8 +26,8 @@ the first ticket, set the project up: [Set up a project](../../docs/howto/set-up
 ```
 
 By hand: copy `config/harness.minimal.json` to `.harness.json`, replace each `REPLACE_ME`, create
-`tickets_dir`, and create the rule book file at `rulebook_path` — an empty file is enough to start
-(`doctor` warns it is a stub; it does not fail). Every key: [config reference](../../docs/reference/config.md).
+`tickets_dir`, and create the rule book file at `rulebook_path` — an empty file is enough to start,
+and `doctor` reminds you to fill it in. Every key: [config reference](../../docs/reference/config.md).
 
 ## Skills
 
@@ -82,9 +81,9 @@ for `/mango:orchestrate`, and returns one line.
 | If you want to… | Read |
 |---|---|
 | set a project up | [Set up a project](../../docs/howto/set-up-a-project.md) |
-| run a batch of tickets overnight | [Run a fleet](../../docs/howto/run-a-fleet.md) |
+| run a batch of tickets in one handover | [Run a fleet](../../docs/howto/run-a-fleet.md) |
 | understand the phases, tiers and epic path | [The lifecycle](../../docs/concepts/lifecycle.md) |
-| hand a ticket over for the night | [Unattended runs](../../docs/concepts/unattended-runs.md) |
+| hand a ticket over and come back to a PR | [Unattended runs](../../docs/concepts/unattended-runs.md) |
 | use the frontend gates | [Frontend track](../../docs/concepts/frontend-track.md) |
 | see how lessons come back | [The learning loop](../../docs/concepts/learning-loop.md) |
 | know which model does what, and the cost | [Cost and models](../../docs/concepts/cost-and-models.md) |
@@ -93,17 +92,15 @@ for `/mango:orchestrate`, and returns one line.
 
 ## Maturity
 
-Which behaviours are **Experimental** is recorded in one place: [`principles/maturity.md`](./principles/maturity.md).
-Everything else is Stable, and the safety boundaries (no gate removed, no auto-merge, `not-checkable` is
-never a pass) are never Experimental. The four binding principles are in [`PRINCIPLES.md`](./PRINCIPLES.md).
+The safety boundaries are fixed: no gate is removed, nothing merges on its own, and `not-checkable` is
+never a pass. Behaviours are Stable unless [`principles/maturity.md`](./principles/maturity.md) labels them **Experimental**. The four binding principles are in [`PRINCIPLES.md`](./PRINCIPLES.md).
 
 ## Operational notes
 
 - **Plugin administration belongs to the host.** Installing, reinstalling, pinning a version, or
   reordering the registry is done from the host with `/plugin` — never from a restricted or remote
   channel. mango detects and informs; it never self-administers.
-- **Verify the live version from `doctor`'s first line**, not by assuming — a stale version can run
-  silently behind a passing preflight. Use `/mango:version-check` (if configured) to learn whether a
+- **`doctor`'s first line shows the version that is running.** Check it after an update. Use `/mango:version-check` (if configured) to learn whether a
   newer version has been published.
 - **`.harness.json` commit policy is resolved at `init`**: it asks whether the config is committed
   (shared) or kept local (gitignored). Either way it writes no secrets.

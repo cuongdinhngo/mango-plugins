@@ -4,24 +4,23 @@
 ![license](https://img.shields.io/badge/license-MIT-green)
 [![validate](https://github.com/cuongdinhngo/mango-plugins/actions/workflows/validate.yml/badge.svg)](https://github.com/cuongdinhngo/mango-plugins/actions/workflows/validate.yml)
 
-**Stop shipping "done" that isn't.** mango is the verification layer for AI-assisted delivery in Claude
-Code. Your agent writes the code; mango proves it against the ticket — every requirement counted, every
-piece of evidence bound to a commit, every gap named before your PR. Hand it a batch and the **orchestrator**
-runs the tickets overnight, parking only what needs you. This repo is the **marketplace** for [`plugins/mango`](./plugins/mango).
+**From ticket to pull request, with the evidence attached.** mango is a gated ticket workflow for Claude
+Code. Claude writes the code; mango keeps the work tied to the ticket: requirements are counted, test
+evidence is bound to a commit, and an independent reviewer reads the diff before your PR. This repo is
+the **marketplace** for [`plugins/mango`](./plugins/mango).
 
 > **Review evidence, not confidence.**
 
 ## Why mango?
 
-AI agents write code fast and declare victory faster. The problem is the "done": an AC skipped, a test that
-proves the wrong thing, an edge case nobody considered. mango routes every ticket through **gated phases**
-that each produce **checkable artifacts**, so you approve a diff on evidence, not on the agent's word.
+A good review starts from two questions: what did the ticket ask for, and what shows that it was done?
+mango answers both in writing. Each phase leaves a **checkable artifact**, so you approve a change by reading its evidence.
 
-- ✅ **Nothing slips through unnamed** — every ticket section becomes a counted requirements matrix; a missed AC is a count that doesn't add up, not a surprise in QA
-- ✅ **Proof at the right layer** — a runtime requirement can't be closed by a unit-mock
-- ✅ **An independent challenger** — it never sees the agent's notes, rebuilds the requirements from the ticket alone, and flags what the diff leaves unmet
-- ✅ **You hold every gate** — silence is never approval; each PR, tracker update and lesson needs its own explicit yes
-- ✅ **Your rules, any stack** — mango assumes no language, framework or tracker; your project's `.harness.json` supplies the rules
+- ✅ **Every requirement counted** — each ticket section becomes rows in a requirements matrix, so you can see what is covered
+- ✅ **Proof at the right layer** — a runtime requirement is checked by a runtime test, not by a unit-mock
+- ✅ **An independent challenger** — it works from the ticket alone, without the author's notes, and reports what the diff meets and what is still open
+- ✅ **You hold every gate** — each PR, tracker update and lesson waits for its own explicit yes
+- ✅ **Your rules, any stack** — your project's `.harness.json` supplies the rules; mango assumes no language, framework or tracker
 
 ## Try it in 2 minutes
 
@@ -31,8 +30,9 @@ that each produce **checkable artifacts**, so you approve a diff on evidence, no
 /mango:challenge path/to/ticket.md main..your-branch
 ```
 
-No setup, nothing written: the challenger marks each requirement met / not met / can't tell, with a `path:line`.
-Advisory only; the gated workflow adds the [counted matrix](./docs/concepts/lifecycle.md#what-the-artifacts-look-like). The shape:
+No setup, and nothing is written: the challenger reads the ticket and the diff, then marks each requirement
+met / not met / can't tell. You decide what to do with it. The full workflow adds the
+[counted matrix](./docs/concepts/lifecycle.md#what-the-artifacts-look-like). The shape:
 
 ```
 1. AC-3  password reset invalidates the old token   met        src/auth/reset.ts:88
@@ -49,8 +49,8 @@ Advisory only; the gated workflow adds the [counted matrix](./docs/concepts/life
 /mango:solve PROJ-123
 ```
 
-Needs git, Python 3.7+, a test command, and a tracker or local mode. `init` marks every inferred value
-`UNVERIFIED` and writes **no secrets**. By hand: copy `<plugin>/config/harness.minimal.json` to `.harness.json`,
+Needs git, Python 3.7+, a test command, and a tracker or local mode. `init` marks each value it
+inferred so you can confirm it, and writes **no secrets**. By hand: copy `<plugin>/config/harness.minimal.json` to `.harness.json`,
 replace each `REPLACE_ME`, and create the rule book file at `rulebook_path` (empty is fine) — [set up a project](./docs/howto/set-up-a-project.md).
 Team rollout: [`docs/ADOPTION.md`](./docs/ADOPTION.md).
 
@@ -60,55 +60,44 @@ Six phases per ticket. You approve Gate 0 (an ambiguous ticket), Gate 1, Gate 2 
 
 | Phase | What it does |
 |-------|--------------|
-| **0 · refine** | Exposes the ticket's unresolved product decisions — resolves the *how* ones with a citation, asks you the *want* ones — then self-skips when the ticket is already clear. Never authors your intent. |
+| **0 · refine** | Finds the ticket's open decisions, resolves the *how* ones with a citation and asks you the *want* ones. A clear ticket goes straight through. |
 | **1 · analysis** | Decomposes every section into a counted requirements matrix, records a `BASELINE` for the existing test state, and gathers the Phase-1 evidence behind each row. |
 | **2 · design** | The approach, the rejected alternatives, the smallest change-list traced to matrix rows, and a per-requirement verification plan whose layer-match — and, for an AC whose answer depends on the shape of real input, whose **fixture provenance** — is a hard gate. |
 | **3 · execute** | Only the approved changes, on one branch, with the proving test — committed *before* review is dispatched. |
-| **4 · review** | An independent, ticket-blind **challenger** rebuilds the requirements and judges the diff against them. |
+| **4 · review** | An independent, ticket-blind **challenger** rebuilds the requirements and checks the diff against them. |
 | **5 · finalise** | PR draft, tracker update, and a durable lesson — one explicit approval per outward action. |
 
 **Run it:** `/mango:solve <KEY>`, any phase, `/mango:quick <KEY>` (lite lane) or `/mango:autorun` unattended — no
 gate removed, no auto-merge ([details](./docs/concepts/unattended-runs.md)). Epics go through `breakdown`; every other skill: [plugin README](./plugins/mango/README.md).
-It complements `/plan`, `/code-review`, `/security-review`, `/verify` and `/run`: use them to do the work, and
-mango checks the result; recording their output as evidence is **Planned** ([protocol §7](./docs/PROTOCOL.md#7-evidence-from-other-tools-and-conformance)).
 
-## The orchestrator — a batch of tickets overnight
+**Works alongside Claude Code.** Use `/plan`, `/code-review`, `/security-review`, `/verify` and `/run` to do the
+work; mango adds the thread that ties it to the ticket: counted requirements, commit-bound evidence and your approvals.
 
-`/mango:orchestrate` takes several tickets in one handover. Each runs the full gated lifecycle in its own
-git worktree; a read-only scheduler decides what builds together and prints every decision with its reason.
+## The orchestrator — several tickets in one handover
+
+`/mango:orchestrate` takes a batch of tickets. Each runs the full gated lifecycle in its own git
+worktree; a read-only scheduler decides what builds together and prints every decision with its reason.
 
 ```
 /mango:orchestrate PROJ-21 PROJ-22 PROJ-23 --plan-only   # preview what runs together, and why
-/mango:orchestrate PROJ-21 PROJ-22 PROJ-23               # run; in the morning: inbox, merge, resume
+/mango:orchestrate PROJ-21 PROJ-22 PROJ-23               # run; then: inbox, merge, resume
 ```
 
-It was built from a field project that ran 119 tickets through `autorun`, batch after batch:
+Its design comes from a field project that ran 119 tickets through `autorun`:
 
-| On the field project | With the orchestrator |
-|---|---|
-| Three stops (two waits for a human, one API outage) took about a third of ~42 hours; one unanswered question froze every ticket behind it | A ticket that stops **parks and frees its slot**; the rest keep building, and its questions wait in **one inbox** |
-| Shared bookkeeping made 98.6% of consecutive ticket pairs conflict | Tickets never edit it; **one collector PR** applies it all, merged last |
-| 41 tickets stacked on each other's branches by hand | Overlapping tickets **stack automatically**; `MERGE ORDER` and how to merge are printed |
+- **Questions wait in one inbox** — a ticket that needs you parks and frees its slot; the others keep building
+- **Shared bookkeeping goes in one collector PR** — tickets leave those files alone, and it merges last
+- **Overlapping tickets stack** — the `MERGE ORDER`, and how to merge each PR, are printed for you
 
-**Proven on the anchor project: four real fleets, six releases in six days.** Each fleet fed what it
-learned straight back into mango ([record](./docs/MATURITY.md)):
-
-| Fleet | What it delivered |
-|---|---|
-| 1 | An epic's chained tickets run as one stack; every push re-runs the tests on a changed tree — for every `autorun` user (1.25.1) |
-| 2 | Overlapping tickets stack on the open PR line instead of queueing (1.26.0) |
-| 3 | **End to end:** 3 PRs + the collector PR, the one park answered in the inbox; merge order and preflight prepared for you (1.27.0) |
-| 4 | **End to end:** 2 PRs + the collector PR; parks asked at once, the post-squash merge prepared, the post-merge check exact under any merge strategy (1.28.0–1.30.0) |
-
-**Your gates stay yours:** it never merges, and a product decision or a conflict parks for you. [How to run a fleet](./docs/howto/run-a-fleet.md).
+**Your gates stay yours:** merging is always your step, and a product decision or a conflict comes to you. [How to run a fleet](./docs/howto/run-a-fleet.md).
 
 ## Quality gates
 
 Every release passes `validate.py` and the dispatch-free script suites in CI on every push, a
 per-skill smoke guard of 24 fixtures whenever a skill changes, and an on-demand [golden e2e](./tests/e2e/) that drives one ticket end to end through `autorun`.
-[Gate detail](./docs/MATURITY.md) · [Experimental features](./plugins/mango/principles/maturity.md) · [cost](./docs/COST.md) · [protocol](./docs/PROTOCOL.md) v0.1 (Draft), conformance L2 · [roadmap](./docs/ROADMAP.md).
+[Gate detail and field record](./docs/MATURITY.md) · [maturity by feature](./plugins/mango/principles/maturity.md) · [cost](./docs/COST.md) · [protocol](./docs/PROTOCOL.md).
 
-## Update, pin, contribute
+## Update and pin
 
 Every push to `main` ships; each version bump is tagged `v<version>` with a [GitHub Release](https://github.com/cuongdinhngo/mango-plugins/releases) (from `v1.18.2`). Policy: [`docs/STABILITY.md`](./docs/STABILITY.md).
 
@@ -117,4 +106,7 @@ Every push to `main` ships; each version bump is tagged `v<version>` with a [Git
 /plugin install mango@mango-plugins
 /plugin marketplace add cuongdinhngo/mango-plugins#v1.38.0  # or pin a tag (current shown; any works)
 ```
+
+## Contributing
+
 [CONTRIBUTING.md](./CONTRIBUTING.md) — read *Skills are directive-only* before editing a skill. MIT — [LICENSE](./LICENSE).
